@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Publish the GitHub Pages site: https://ficusficusov.github.io/CoralFlower/ (put together by tools/make_site.sh)
+# Publish the GitHub Pages site: https://wiplllord.github.io/CoralFlower-EXT/ (put together by tools/make_site.sh)
 #   /           what CoralFlower is, and its installer (web/index.html, web/site.css, web/fonts, web/fm1*.js)
 #   /play/      the browser emulator (tools/emu/web, built with Emscripten)
+#   /ext/play/  the experimental browser emulator built from ext-six-tracks
 #   /install/   the old installer address, forwarding to /#install
 #   /firmware/  the packages web/releases.json lists, each downloaded from its release and checked against its
 #               sha256 (a browser cannot fetch a release asset: no CORS), with releases.json, SHA256SUMS and the
 #               licences
 # Runs on a push to main that touches the site's sources, by hand (workflow_dispatch), and from release.yml after a
-# release. Settings -> Pages -> Source: "GitHub Actions".
+# release. The experimental branch requests a run on main. Settings -> Pages -> Source: "GitHub Actions".
 name: pages
 
 on:
@@ -95,6 +96,36 @@ jobs:
           set -euo pipefail
           sh tools/make_site.sh build/site
           find build/site -type f | sort
+
+      - name: Check out the experimental branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ext-six-tracks
+          path: experimental
+          persist-credentials: false
+
+      - name: Build and test the experimental emulator
+        working-directory: experimental
+        run: |
+          set -euo pipefail
+          python3 tools/build.py --gen-only
+          version=$(python3 -c 'import json; print(json.load(open("web/releases.json"))["releases"][0]["version"])')
+          CR_VERSION="CoralFlower $version EXT" sh tools/emu/web/build_web.sh
+          node tools/emu/web/test_web_emu.mjs --no-native --no-page
+
+      - name: Add the experimental emulator under /ext/play/
+        run: |
+          set -euo pipefail
+          target=build/site/ext/play
+          mkdir -p "$target"
+          cp experimental/build/emu-web/{index.html,emu.js,keymap.js,worklet.js,coralflower.wasm} "$target/"
+          # The experimental player uses the stable site's navigation and assets.
+          # Its four emulator assets and its saved browser data stay separate.
+          sed -i -e 's|"\.\./|"../../|g' \
+                 -e 's|Play CoralFlower in your browser|Play CoralFlower EXT in your browser|g' \
+                 -e 's|Play it in your browser|Play CoralFlower EXT|g' \
+                 "$target/index.html"
+          printf '{"commit":"%s"}\n' "$(git -C experimental rev-parse HEAD)" > "$target/build-info.json"
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
