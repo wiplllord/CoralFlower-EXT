@@ -3,12 +3,13 @@
 #   /           what CoralFlower is, and its installer (web/index.html, web/site.css, web/fonts, web/fm1*.js)
 #   /play/      the browser emulator (tools/emu/web, built with Emscripten)
 #   /ext/play/  the experimental browser emulator built from ext-six-tracks
+#   /ext16/play/ the 16-track browser emulator built from ext-original-16-tracks
 #   /install/   the old installer address, forwarding to /#install
 #   /firmware/  the packages web/releases.json lists, each downloaded from its release and checked against its
 #               sha256 (a browser cannot fetch a release asset: no CORS), with releases.json, SHA256SUMS and the
 #               licences
 # Runs on a push to main that touches the site's sources, by hand (workflow_dispatch), and from release.yml after a
-# release. The experimental branch requests a run on main. Settings -> Pages -> Source: "GitHub Actions".
+# release. The two emulator branches request a run on main. Settings -> Pages -> Source: "GitHub Actions".
 name: pages
 
 on:
@@ -126,6 +127,33 @@ jobs:
                  -e 's|Play it in your browser|Play CoralFlower EXT|g' \
                  "$target/index.html"
           printf '{"commit":"%s"}\n' "$(git -C experimental rev-parse HEAD)" > "$target/build-info.json"
+
+      - name: Check out the 16-track branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ext-original-16-tracks
+          path: original16
+          persist-credentials: false
+
+      - name: Build and test the original 16-track emulator
+        working-directory: original16
+        run: |
+          set -euo pipefail
+          python3 tools/build.py --gen-only
+          CF_WEB_TRACKS=16 sh tools/emu/web/build_web.sh
+          # Exercise migration using the same five-track WASM that goes to /ext/play/.
+          mkdir -p build/emu-web
+          cp ../experimental/build/emu-web/coralflower.wasm build/emu-web/
+          node tools/emu/web/test_web_emu.mjs --tracks16 --no-native --no-page
+
+      - name: Add the 16-track emulator under /ext16/play/
+        run: |
+          set -euo pipefail
+          target=build/site/ext16/play
+          mkdir -p "$target"
+          cp original16/build/emu-web-16/{index.html,emu.js,keymap.js,worklet.js,coralflower.wasm} "$target/"
+          sed -i 's|"\.\./|"../../|g' "$target/index.html"
+          printf '{"commit":"%s"}\n' "$(git -C original16 rev-parse HEAD)" > "$target/build-info.json"
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
