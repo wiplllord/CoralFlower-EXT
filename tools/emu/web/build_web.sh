@@ -40,14 +40,18 @@ else
         VER=$(sed -n 's/^#define FELUCCA_VERSION "\(.*\)"/\1/p' firmware/src/coralflower.c | head -1)
     fi
 fi
-OUT=build/emu-web
+case "${CF_WEB_TRACKS:-5}" in
+    5) OUT=build/emu-web; PROFILE=; MEMORY=33554432 ;;
+    16) OUT=build/emu-web-16; PROFILE=-DCF_WEB_16; MEMORY=67108864 ;;
+    *) echo 'CF_WEB_TRACKS must be 5 or 16' >&2; exit 1 ;;
+esac
 W=tools/emu/web
 mkdir -p "$OUT"
 # the firmware unit as build.sh builds it (warnings off: the firmware's own code), single-threaded, no JS runtime;
 # through tests/hostcc.sh: compiled again only when the command (the version is in it) or a file it was compiled from
 # has changed (hashes, not dates; HOSTCC_FORCE=1: always)
-sh tests/hostcc.sh emcc -O2 -w -std=gnu11 -I$W/compat -Ibuild/gen -Ifirmware/src -DEMU_WEB "-DCF_EVENT_DIAG=${CF_EVENT_DIAG:-0}" "-DFELUCCA_VERSION=\"$VER\"" \
-    --no-entry -sSTANDALONE_WASM -sFILESYSTEM=0 -sSTACK_SIZE=1048576 -sINITIAL_MEMORY=33554432 \
+sh tests/hostcc.sh emcc -O2 -w -std=gnu11 -I$W/compat -Ibuild/gen -Ifirmware/src -DEMU_WEB $PROFILE "-DCF_EVENT_DIAG=${CF_EVENT_DIAG:-0}" "-DFELUCCA_VERSION=\"$VER\"" \
+    --no-entry -sSTANDALONE_WASM -sFILESYSTEM=0 -sSTACK_SIZE=1048576 -sINITIAL_MEMORY="$MEMORY" \
     -o "$OUT/coralflower.wasm" $W/emu_web.c
 cp $W/index.html $W/emu.js $W/keymap.js $W/worklet.js "$OUT/"
 # a new build is a new address: the browser cannot run a cached wasm or script after a rebuild (a plain reload did)
@@ -56,6 +60,9 @@ STAMP=$(cat "$OUT/coralflower.wasm" $W/emu.js $W/keymap.js $W/worklet.js | shasu
 sed -i.bak -e "s/src=\"keymap.js\"/src=\"keymap.js?v=$STAMP\"/" -e "s/src=\"emu.js\"/src=\"emu.js?v=$STAMP\"/" "$OUT/index.html"
 sed -i.bak -e "s/getBytes(\"coralflower.wasm\")/getBytes(\"coralflower.wasm?v=$STAMP\")/" \
     -e "s/addModule(\"worklet.js\")/addModule(\"worklet.js?v=$STAMP\")/" "$OUT/emu.js"
+if [ "${CF_WEB_TRACKS:-5}" = 16 ]; then
+    sed -i.bak 's/const extendedFlash = false/const extendedFlash = true/' "$OUT/emu.js"
+fi
 rm -f "$OUT/index.html.bak" "$OUT/emu.js.bak"
 echo "emu-web: $OUT ($VER)"
 for f in coralflower.wasm index.html emu.js keymap.js worklet.js; do

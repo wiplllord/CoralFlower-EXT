@@ -77,6 +77,20 @@ Use **ALGORITHM** to select a track. The two layers have their own notes and cho
 
 Patterns **A–J** and **SONG** remain available. Existing CFQ5 and CFQ6 saves open with the original LAYER on LAYER 1 and LAYER 2 empty. The MIDI output channel for LAYER 2 is on **GLO → Channels 2**, defaulting to channel 4. Each pattern retains a shared capacity of 96 melodic events across CHORDS, BASS and the two layers.
 
+### 16-track browser profile
+
+The original virtual panel runs the same CoralFlower sequencer with **CHORDS, BASS, LAYER 1, DRUMS and LAYER 2–13**. In the sequencer, turn **ALGORITHM** to scroll the five visible rows and press **EDIT** to open the selected track. **SAVE** returns to the list. The existing pattern, SONG and ARP controls work on the expanded setup.
+
+```sh
+CF_WEB_TRACKS=16 sh tools/emu/web/build_web.sh
+CF_WEB_TRACKS=16 sh tools/make_site.sh build/site-original-16
+python3 -m http.server 18717 --bind 127.0.0.1 --directory build/site-original-16
+```
+
+Open [the local emulator](http://127.0.0.1:18717/play/). This profile supports up to 16 voices per melodic part, 512 melodic events per pattern, and a 2 MiB emulated flash image. It reads CFQ5, CFQ6 and CFQ7 saves. The browser uses its own save database and can read the previous emulator's save when both pages share the same origin. The default browser build and the physical FM-1 configuration retain five tracks and their existing save layout.
+
+After building both browser profiles, run `node tools/emu/web/test_web_emu.mjs --tracks16 --no-page` to verify playback, save/reload and migration from the five-track browser build.
+
 ## Build it yourself
 
 - **From a fresh clone.** Nothing generated is in git: every build first writes the fonts, icons, tables and samples

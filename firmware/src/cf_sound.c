@@ -184,7 +184,7 @@ static void cf_load_factory(uint32_t part, uint32_t e, uint32_t pi)
     t->p[P_ED_FLT] = pr->fenv;
     cf_part_voice(t, part);
     fm6_track_loaded(t);
-    panic_req |= (uint8_t)(1u << part);
+    panic_req |= (cf_part_mask_t)(1u << part);
     fm1_irq_on();
     str_cpy(cf_snd[part].name, pr->name, sizeof cf_snd[part].name);
 }
@@ -244,7 +244,7 @@ static void cf_load_user(uint32_t part, uint32_t k)
     t->trim = 0;
     cf_part_voice(t, part);
     fm6_track_loaded(t);
-    panic_req |= (uint8_t)(1u << part);
+    panic_req |= (cf_part_mask_t)(1u << part);
     fm1_irq_on();
     up_name(k, cf_snd[part].name);
 }
@@ -267,7 +267,7 @@ static void cf_load_init(uint32_t part, uint32_t e)
     t->trim = 0;
     cf_part_voice(t, part);
     fm6_track_loaded(t);
-    panic_req |= (uint8_t)(1u << part);
+    panic_req |= (cf_part_mask_t)(1u << part);
     fm1_irq_on();
     str_cpy(cf_snd[part].name, "INIT", sizeof cf_snd[part].name);
 }
@@ -452,7 +452,10 @@ static void cf_snd_meta(uint32_t e, uint32_t pos, cf_snd_t *m)
  * VA voices twice an FM one's, though the two cost about the same: it would end every tail at once); the core's load
  * rules it: a new note on a tight core (over 70 %) takes one of its voices, an overload sheds them first (voice.c
  * voice_tail_yield, cf_fx.c SHED_FIRST). fx.c mixes it while it rings */
-static const uint8_t CF_TAIL_RANK[CF_SYNTH_PARTS] = {3u, 1u, 2u, 2u};   /* chord, bass, LAYER */
+static uint32_t cf_tail_rank(uint32_t part)
+{
+    return part == CF_PART_CHORD ? 3u : part == CF_PART_BASS ? 1u : 2u;
+}
 static uint8_t cf_tail_part = 0xFFu;             /* whose sound rings there */
 static int cf_tail_rings(void)
 {
@@ -470,7 +473,7 @@ static void cf_tail_take(uint32_t part)
         return;                                  /* (mid engine switch: its notes wait in xp_note, none ring) */
     for (i = 0; i < NVOICE; i++)
         any |= s->v[i].active && s->v[i].stage != 4u;
-    if (!any || (cf_tail_rings() && cf_tail_part < CF_SYNTH_PARTS && CF_TAIL_RANK[cf_tail_part] > CF_TAIL_RANK[part]))
+    if (!any || (cf_tail_rings() && cf_tail_part < CF_SYNTH_PARTS && cf_tail_rank(cf_tail_part) > cf_tail_rank(part)))
         return;
     if (s->engine == ENGI_FM6) {                 /* the engine's state of the part, into the tail's slot */
         memcpy(&eng_state[ENG_STATE_NPART].fm6, &eng_state[part].fm6, sizeof eng_state[0].fm6);

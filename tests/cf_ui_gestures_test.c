@@ -196,7 +196,7 @@ static void check_migration(void)
      * boot loaders again against the untouched old image, without a flush. */
     memset(&sq_st, 0xa5, sizeof sq_st); memset(&cfps, 0xa5, sizeof cfps);
     memset(sq_saved, 0, sizeof sq_saved); memset(st_blank, 0, sizeof st_blank);
-    sq_dirty = 0; st_cfps_legacy = 0;
+    sq_dirty = 0; st_older_stride = 0;
     CHECK(cf_settings_load(), "settings remain readable after power loss");
     sq_load(); cfps_load();
     check_migration_ram();
@@ -207,7 +207,8 @@ static void check_migration(void)
         if (sq_saved[k] != cfs_fnv((uint8_t *)&sq_st + k * SQ_CHUNK, sq_chunk_len(k))) pending |= 1u << k;
     sq_st.pat[2].hit[0][0] ^= 1u; sq_touch();
     unsigned edited = ((uint8_t *)&sq_st.pat[2].hit[0][0] - (uint8_t *)&sq_st) / SQ_CHUNK;
-    CHECK(edited >= 1 && edited <= 4, "fixture edit falls outside chunks 0, 5, 6");
+    CHECK(edited > 0 && edited < SQ_NCHUNK && sq_chunk_len(edited) > 0,
+          "fixture edits a valid sequence chunk separate from the header");
     unsigned written = pending | 1u | (1u << edited);
     web_step(4000);
     CHECK(!sq_dirty && flash_programs, "first real edit completes normal autosave");
@@ -227,8 +228,8 @@ static void check_migration(void)
     cfps.r[0][CF_PART_LAYER2] = migration_sounds.r[migration_npat - 1][1];
     web_step(4000);
     cfps_rec_t sounds;
-    CHECK(st_load(OBJ_CFPSND, &sounds, sizeof sounds) == sizeof sounds && cfps_valid(&sounds) && !st_cfps_legacy,
-          "first sound edit converts the old 256-byte log to 512-byte entries");
+    CHECK(st_load(OBJ_CFPSND, &sounds, sizeof sounds) == sizeof sounds && cfps_valid(&sounds) && !st_older_stride,
+          "first sound edit converts the old log to the selected profile's stride");
     CHECK(sounds.r[0][CF_PART_LAYER2].own && sounds.r[migration_npat - 1][1].own && !sounds.r[9][CF_PART_LAYER2].own,
           "sound migration keeps the new layer edit and old pattern references");
     if (!test_failed) printf("MIGRATION boot_erases=0 boot_programs=0 saved_mask=0x%02x power_cut=readable\n", written);
@@ -553,6 +554,63 @@ static void check_five_tracks(void)
           "both layers, mute and the pattern instrument survive autosave");
 }
 
+#ifdef CF_WEB_16
+static void check_sixteen_tracks(void)
+{
+    const uint32_t last = SQ_NTRK - 1u, part = SQ_PART[last];
+    tap_button(EMU_B_SEQ);
+    tap_button(EMU_B_SEQ);
+    turn_knob(EMU_E_ALGO, 3);
+    CHECK(squ.trk == SQ_DRUMS, "DRUMS stays directly after LAYER 1 in the browser list");
+    turn_knob(EMU_E_ALGO, (int)last - SQ_DRUMS);
+    CHECK(squ.trk == last && squ.list_first == SQ_NTRK - 5u, "the LCD scrolls to the LAYER 13 row");
+    turn_knob(EMU_E_K1, -3);
+    turn_knob(EMU_E_K2, 1);
+    CHECK(*cs_level(part) == 98 && cs.level_layer == 104 && cfps.r[0][part].own, "volume and instrument belong to LAYER 13");
+    tap_button(EMU_B_EDIT);
+    tap_key(20);
+    tap_key(7);
+    CHECK(cfp_cp == part && sq_count(sq_cur(), last) == 1, "same editor records a LAYER 13 chord");
+    tap_button(EMU_B_ARP);
+    hold_button(EMU_B_EDIT, 1);
+    tap_button(EMU_B_ARP);
+    hold_button(EMU_B_EDIT, 0);
+    CHECK(cu.scr == SCR_ARP && sq_arp_edit, "EDIT + ARP opens the existing editor on LAYER 13");
+    turn_knob(EMU_E_K2, 1);
+    turn_knob(EMU_E_K4, 1);
+    CHECK(cs.layer_arp_own == (1u << (CF_NLAYERS - 1u)) &&
+          cs_layer_arp(&cs, CF_NLAYERS - 1u)->mode == CF_ARP_DOWN && cs.arp.mode == CF_ARP_UP,
+          "the last layer keeps its own arpeggiator parameters");
+    tap_button(EMU_B_ARP);
+    tap_button(EMU_B_SAVE);
+    sq_pat_t *p = sq_cur();
+    p->follow = 0;
+    for (uint32_t t = 0; t < SQ_NTRK; t++) {
+        p->tb[t] = 1;
+        if (t != SQ_DRUMS)
+            sq_put(p, &(sq_ev_t){.trk = t, .n = 3, .note = {60, 64, 67}, .len = SQ_U, .rootkey = 0xff});
+    }
+    p->hit[0][0] = 1;
+    p->arp |= 1u << SQ_LAYER1;
+    tap_button(EMU_B_PLAY);
+    web_step(500);
+    CHECK(cfa_sq[1].n && cfa_sq[CF_NLAYERS].n && cfa_sq[1].idx < cfa_sq[CF_NLAYERS].idx &&
+          cfa_sq[CF_NLAYERS].part == part, "both arpeggiators advance at their own rate on their assigned parts");
+    turn_knob(EMU_E_K4, 1);
+    CHECK(p->mute == (1u << last) && !cfa_sq[CF_NLAYERS].n && cfa_sq[1].n, "high-bit mute stops only LAYER 13");
+    tap_button(EMU_B_PLAY);
+    web_step(8000);
+    sq_load();
+    cfps_load();
+    CHECK(p->mute == (1u << last) && p->arp == ((1u << last) | (1u << SQ_LAYER1)) &&
+          cfps.r[0][part].own && sq_count(p, last) == 1, "extended flash keeps the last layer's pattern state");
+    CHECK(cf_settings_load() && *cs_level(part) == 98 &&
+          cs_layer_arp(&cs, CF_NLAYERS - 1u)->mode == CF_ARP_DOWN, "the larger settings log restores the last layer");
+    CHECK(trk_nvoice(&trk[CF_PART_LAYER1]) == 16u && trk_nvoice(&trk[part]) == 16u,
+          "both ends of the layer range have 16 voice slots");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -571,6 +629,9 @@ int main(int argc, char **argv)
     if (migration) check_migration();
     else if (str_eq(argv[1], "ten-patterns")) check_ten_patterns();
     else if (str_eq(argv[1], "five-tracks")) check_five_tracks();
+#ifdef CF_WEB_16
+    else if (str_eq(argv[1], "sixteen-tracks")) check_sixteen_tracks();
+#endif
     else if (str_eq(argv[1], "copy-other")) check_rhythm_copy(0, -1);
     else if (str_eq(argv[1], "copy-same")) check_rhythm_copy(1, -1);
     else if (str_eq(argv[1], "copy-empty")) check_rhythm_copy(2, -1);

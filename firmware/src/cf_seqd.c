@@ -20,12 +20,29 @@
 #define SQ_NLANE 11u                             /* drum lanes, one an upper key: kick, snare, clap, hat, open hat,
                                                   * three toms, rim, bell, crash (the owner, 2026-10-19: one tom, no
                                                   * rim shot, no crash was too few) */
-#define SQ_NEV 96u                               /* chord, bass and layer steps in a pattern */
+#define SQ_OLD_NEV 96u
+#ifdef CF_WEB_16
+#define SQ_NEV 512u
+typedef uint16_t sq_mask_t;
+typedef uint16_t sq_event_count_t;
+#else
+#define SQ_NEV SQ_OLD_NEV
+typedef uint8_t sq_mask_t;
+typedef uint8_t sq_event_count_t;
+#endif
 #define SQ_SONG 32u                              /* patterns in the song */
 /* IDs 0..3 retain their CFQ5/6 meanings in events and mute/ARP masks. */
-enum { SQ_CHORDS, SQ_BASS, SQ_LAYER1, SQ_DRUMS, SQ_LAYER2, SQ_NTRK };
-static const uint8_t SQ_PART[SQ_NTRK] = {CF_PART_CHORD, CF_PART_BASS, CF_PART_LAYER1, CF_PART_DRUMS, CF_PART_LAYER2};
-static const uint8_t SQ_TRACK[CF_NPART] = {SQ_CHORDS, SQ_BASS, SQ_LAYER1, SQ_LAYER2, SQ_DRUMS};
+enum { SQ_CHORDS, SQ_BASS, SQ_LAYER1, SQ_DRUMS, SQ_LAYER2, SQ_NTRK = CF_NPART };
+static const uint8_t SQ_PART[SQ_NTRK] = {CF_PART_CHORD, CF_PART_BASS, CF_PART_LAYER1, CF_PART_DRUMS, CF_PART_LAYER2
+#ifdef CF_WEB_16
+    , 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+#endif
+};
+static const uint8_t SQ_TRACK[CF_NPART] = {SQ_CHORDS, SQ_BASS, SQ_LAYER1, SQ_LAYER2,
+#ifdef CF_WEB_16
+    5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+#endif
+    SQ_DRUMS};
 static int sq_layer(uint32_t tk) { return CF_PART_IS_LAYER(SQ_PART[tk]); }
 static int sq_can_arp(uint32_t tk) { return tk == SQ_CHORDS || sq_layer(tk); }
 
@@ -61,7 +78,7 @@ typedef struct {
                                                   * and an empty bar of it is silence (the owner, 2026-10-19: a bar of
                                                   * chords goes on under two of drums; nothing is copied for it) */
     uint8_t steps[SQ_NTRK][SQ_BARS];             /* each track's steps a beat in each bar (its grid there: sq_steps) */
-    uint8_t nev;
+    sq_event_count_t nev;
     uint8_t kit;                                 /* the drum kit (SQ_KITS) */
     uint8_t follow;                              /* its chords and bass follow HOME's KEY and SCALE (the keys a step was
                                                   * written with play what they play now); 0: the notes as written */
@@ -72,9 +89,9 @@ typedef struct {
                                                   * a step, an MPC's 75 %). The drums' K2: their steps a bar stay the
                                                   * metronome's beats x 4, the 16 lower keys (STEPS there was "unusable,
                                                   * no way to tell how to use it": the owner, 2026-10-19) */
-    uint8_t arp;                                 /* bit t: track t (CHORDS, LAYER) is played by an arpeggiator (ARP in its
+    sq_mask_t arp;                               /* bit t: track t (CHORDS, LAYER) is played by an arpeggiator (ARP in its
                                                   * editor; in what was a padding byte after SWING: CFQ5 kept) */
-    uint8_t mute;                                /* bit t: track t is silent in this pattern (K4 MUTE on the SEQUENCER;
+    sq_mask_t mute;                               /* bit t: track t is silent in this pattern (K4 MUTE on the SEQUENCER;
                                                   * the owner, 2026-10-20: "мьютил дорожки на отдельных паттернах, не на
                                                   * всех сразу"). In the padding byte before hit: CFQ6 kept, a backup
                                                   * goes back to 0.4 (without the mutes) */
@@ -96,15 +113,30 @@ typedef struct {
 /* CFQ5 and CFQ6 stored four track grids. Their event and drum layouts are unchanged. */
 #define SQ_MAGIC5 0x35514643u
 #define SQ_MAGIC6 0x36514643u
-#define SQ_MAGIC  0x37514643u
+#define SQ_MAGIC7 0x37514643u
+#ifdef CF_WEB_16
+#define SQ_MAGIC  0x38514643u
+#else
+#define SQ_MAGIC SQ_MAGIC7
+#endif
 #define SQ_LEGACY_TRACKS 4u
 typedef struct {
     uint8_t bars, ts[SQ_LEGACY_TRACKS], tb[SQ_LEGACY_TRACKS], steps[SQ_LEGACY_TRACKS][SQ_BARS];
     uint8_t nev, kit, follow, tonic, scale, dkit[SQ_NLANE], swing, arp, mute;
     uint32_t hit[SQ_NLANE][SQ_BARS];
-    sq_ev_t ev[SQ_NEV];
+    sq_ev_t ev[SQ_OLD_NEV];
     uint8_t dlev[SQ_NLANE];
 } sq_pat6_t;
+#ifdef CF_WEB_16
+typedef struct {
+    uint8_t bars, ts[5], tb[5], steps[5][SQ_BARS];
+    uint8_t nev, kit, follow, tonic, scale, dkit[SQ_NLANE], swing, arp, mute;
+    uint32_t hit[SQ_NLANE][SQ_BARS];
+    sq_ev_t ev[SQ_OLD_NEV];
+    uint8_t dlev[SQ_NLANE];
+} sq_pat7_t;
+_Static_assert(sizeof(sq_pat7_t) == 2548u, "CFQ7 pattern layout");
+#endif
 #define SQ_PAT5 __builtin_offsetof(sq_pat6_t, dlev)
 #define SQ_PAT6 sizeof(sq_pat6_t)
 _Static_assert(SQ_PAT5 == 2524u && SQ_PAT6 == 2536u, "legacy pattern layouts");
@@ -120,10 +152,16 @@ typedef struct {
 static int sq_store_layout(uint32_t magic, uint32_t size)
 {
     return (magic == SQ_MAGIC && size == sizeof(sq_store_t)) ||
+#ifdef CF_WEB_16
+           (magic == SQ_MAGIC7 && size == SQ_PAT_OFFSET + SQ_NPAT * sizeof(sq_pat7_t)) ||
+#endif
            (magic == SQ_MAGIC6 && (size == SQ_STORE6_SIZE || size == SQ_STORE6_OLD_SIZE)) ||
            (magic == SQ_MAGIC5 && size == SQ_STORE5_SIZE);
 }
-_Static_assert(SQ_PAT_OFFSET == 48u && sizeof(sq_store_t) == 25528u, "CFQ7 pattern store layout");
+_Static_assert(SQ_PAT_OFFSET == 48u, "pattern store header layout");
+#ifndef CF_WEB_16
+_Static_assert(sizeof(sq_store_t) == 25528u, "CFQ7 pattern store layout");
+#endif
 static sq_store_t sq_st;                         /* (RAM, not the pool: the pool is the engines', 2026-10-18) */
 
 /* the drum kits (KIT, PRESETS on DRUMS): the DRUM engine's eight knobs set together (eng_drum.c: KIT, TUNE, TONE,

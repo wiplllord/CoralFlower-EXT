@@ -13,7 +13,11 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:?usage: sh tools/make_site.sh OUT}
 cd "$ROOT"
-EMU=build/emu-web
+case "${CF_WEB_TRACKS:-5}" in
+    5) EMU=build/emu-web ;;
+    16) EMU=build/emu-web-16 ;;
+    *) echo 'CF_WEB_TRACKS must be 5 or 16' >&2; exit 1 ;;
+esac
 for f in emu.js keymap.js worklet.js coralflower.wasm; do
     [ -f "$EMU/$f" ] || { echo "$EMU/$f missing: run sh tools/emu/web/build_web.sh first"; exit 1; }
 done

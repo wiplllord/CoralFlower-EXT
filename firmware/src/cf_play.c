@@ -70,7 +70,7 @@ typedef struct {
                                  * (Direct), else they go to the UI as the FM-1's keys or as roots (cf_out.c cf_xq) */
     uint8_t in_ch;              /* .. the channel those two take notes from: 0 every one, 1..16 (GLO > MIDI > IN CH) */
     cf_arp_t layer_arp[CF_NLAYERS];
-    uint8_t layer_arp_own;
+    cf_part_mask_t layer_arp_own;
 } cf_play_cfg_t;
 
 /* the beat grid the arpeggiator locks to while the metronome's clock runs (cf_out.c cfm_tick writes it): on, where it
@@ -129,7 +129,11 @@ static uint32_t cfp_ch(uint32_t part)
     case CF_PART_LAYER1: return cfp_cfg.ch_layer;
     case CF_PART_LAYER2: return cfp_cfg.ch_layer2;
     case CF_PART_DRUMS: return cfp_cfg.ch_drums;
+#ifdef CF_WEB_16
+    default: return CF_PART_IS_LAYER(part) ? part + (part >= 9u) : 0u;
+#else
     default: return 0xFFu;
+#endif
     }
 }
 static void cfp_midi_now(uint32_t st, uint32_t ch, uint32_t d1, uint32_t d2)

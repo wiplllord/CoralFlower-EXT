@@ -62,7 +62,7 @@ static struct {
     uint32_t rheld;              /* .. the ticks it has sounded (its length: kind 2's dur) */
     uint8_t rage;                /* the last key down's age when it got here (ms: cf_ui.c, the main loop's delay) */
     uint32_t rback;              /* .. the open chord's start, put back by it (ticks): its length gets them too */
-    uint8_t aon;                 /* bit t: track t's arpeggiator plays a chord of it (ARP on the track: sqp_arp_on) */
+    sq_mask_t aon;               /* each track keeps its own arpeggiator running state */
     uint8_t dsk[SQ_NLANE], dskb[SQ_NLANE], dskp[SQ_NLANE];   /* a drum struck in a take just before the step it is
                                   * written on: that step (+ 1), its bar and pattern, not struck again there */
 } sqp = {.next = 0xFF, .rec = 0xFF};
@@ -308,11 +308,12 @@ static void sqp_arp_on(uint32_t tk, const sq_ev_t *e)
     for (j = 0; j < o.n; j++)
         o.note[j] = e->note[j];
     o.root_pc = e->root;
-    cfa_at = &cfa_sq[cfa_seq_slot(SQ_PART[tk])];
+    cfa_at = &cfa_sq[cfa_seq_slot(part)];
+    cfa.part = (uint8_t)part;
     cfa.on = 1;
     cfa_chord(&o, o.n);
     cfa_at = &cfa_k;
-    sqp.aon |= (uint8_t)(1u << tk);
+    sqp.aon |= (sq_mask_t)(1u << tk);
 }
 static void sqp_arp_off(uint32_t tk)
 {
@@ -321,7 +322,7 @@ static void sqp_arp_off(uint32_t tk)
     cfa_at = &cfa_sq[cfa_seq_slot(SQ_PART[tk])];
     cfa_stop();
     cfa_at = &cfa_k;
-    sqp.aon &= (uint8_t)~(1u << tk);
+    sqp.aon &= (sq_mask_t)~(1u << tk);
 }
 static void sqp_arp_tick(uint32_t n)             /* every audio block (cf_out.c): their steps, their strums */
 {
@@ -486,7 +487,7 @@ static void sqp_fire(const sq_pat_t *p, uint32_t tk, uint32_t u)   /* (timed: vo
 #if CF_VLOAD
     uint32_t t0_ = VL_NOW();
     sqp_fire_now(p, tk, u);
-    vl_seg_ticks[tk == SQ_LAYER2 ? VLS_F4 : VLS_F0 + tk] += VL_NOW() - t0_;
+    vl_seg_ticks[tk >= SQ_LAYER2 ? VLS_F4 : VLS_F0 + tk] += VL_NOW() - t0_;
 #else
     sqp_fire_now(p, tk, u);
 #endif

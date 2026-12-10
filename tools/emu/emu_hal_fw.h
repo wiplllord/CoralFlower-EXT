@@ -158,7 +158,11 @@ void isr_alnk0(void) {}
  *   --flash PATH   the file (default build/emu/flash.bin; headless runs default to no file: a fresh flash each run,
  *                  so the scripted checks stay deterministic)
  *   --no-flash     no file (RAM only, erased at power-on) */
+#ifdef CF_WEB_16
+#define EMU_FLASH_SIZE CF_WEB_FLASH_SIZE
+#else
 #define EMU_FLASH_SIZE 0x100000u
+#endif
 static uint8_t emu_flash[EMU_FLASH_SIZE];
 static char emu_flash_path[1024];                 /* "": RAM only */
 static FILE *emu_flash_f;

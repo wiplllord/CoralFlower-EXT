@@ -13,7 +13,7 @@
 
 #if !FELUCCA_SEQ
 /* ---------------------------------------------- what seq.c provided --- */
-static volatile uint8_t panic_req;               /* bit per part: its notes released (a sound load, M-UPGRADE) */
+static volatile cf_part_mask_t panic_req;        /* bit per part: its notes released (a sound load, M-UPGRADE) */
 static const uint8_t transport_req = 0;          /* (upreset.c, cr_bank.c: Felucca's transport never runs) */
 #define chain_defaults(c) ((void)0)              /* (main.c felucca_init: no song chain) */
 #ifdef FM1_INPUT_LAT

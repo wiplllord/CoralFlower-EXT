@@ -56,7 +56,8 @@ static void cf_send_config(void)                 /* the chord settings -> the au
     cfp_cfg.in_ch = (uint8_t)(cs.in_ch > CF_INCH_ALL ? cs.in_ch - CF_INCH_ALL : 0u);
     cfp_cfg.arp_on = sq_keys_arp();              /* (a track open: the keys play as it plays, its own ARP) */
     cfp_cfg.arp = cs.arp;
-    memcpy(cfp_cfg.layer_arp, cs.layer_arp, sizeof cs.layer_arp);
+    for (uint32_t l = 0; l < CF_NLAYERS; l++)
+        cfp_cfg.layer_arp[l] = *cs_layer_arp(&cs, l);
     cfp_cfg.layer_arp_own = cs.layer_arp_own;
     cfp_cfg.bpm = cs.bpm;
     cfp_cfg.clock_in = cs.clock_in == 1u;
@@ -1424,7 +1425,7 @@ static void ui_note_key_aged(int key, int down, int age_ms)   /* age_ms: -1 the 
                                                   * owner, 2026-10-19), the next the LAYER's */
                 uint32_t part = edit_key_part(u);
                 if (u == 10 && CF_PART_IS_LAYER(cu.edit_part))
-                    part = part == CF_PART_LAYER1 ? CF_PART_LAYER2 : CF_PART_LAYER1;
+                    part = CF_PART_LAYER1 + (cu.edit_part - CF_PART_LAYER1 + 1u) % CF_NLAYERS;
                 cu.edit_part = (uint8_t)part;
                 cu.page[SCR_EDIT] = 0;
                 cf_send_config();                /* (the keys play the sound edited: the LAYER's too) */
@@ -1645,7 +1646,11 @@ static void ui_keycap(int key, cf_keycap_t *o)
             str_cpy(o->top, cfe_key_name(cu.edit_part, (uint32_t)u), 8);
             o->style = u == cu.edit_sec ? KC_ON : KC_BTN;
         } else if (u >= 8 && u <= 10) {
-            str_cpy(o->top, u == 8 ? "BAS" : u == 9 ? "CHD" : cu.edit_part == CF_PART_LAYER2 ? "LY2" : "LY1", 8);
+            if (u == 10 && CF_PART_IS_LAYER(cu.edit_part)) {
+                str_cpy(o->top, "LY", 8);
+                kint(o->top + 2, cu.edit_part - CF_PART_LAYER1 + 1u, 0);
+            } else
+                str_cpy(o->top, u == 8 ? "BAS" : u == 9 ? "CHD" : "LY1", 8);
             o->style = edit_key_part(u) == cu.edit_part ? KC_SOUNDING : KC_BTN;
         } else {
             o->style = KC_OFF;
@@ -2058,7 +2063,7 @@ static void cf_ui_init(void)
 #endif
             cf_snd_load_index(part, 2);
         /* Resolving the new layer's default on a legacy boot is not an edit. */
-        int migrated_default = part == CF_PART_LAYER2 && *sound == 0xFFFFu && cfs_loaded &&
+        int migrated_default = part >= CF_PART_LAYER2 && *sound == 0xFFFFu && cfs_loaded &&
                                cfs_saved == cfs_fnv(&cs, sizeof cs);
         *sound = (uint16_t)cf_snd_pos(part);
         if (migrated_default)

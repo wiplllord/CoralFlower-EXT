@@ -233,7 +233,7 @@ static void legacy_sound_migration(unsigned chip) {
 #ifdef ST_ASYNC
     CHECK(st_async_put(obj,next,sizeof next,0,0)==0,"queue legacy sound migration");
     /* Force a foreground read of the old copy during the background write. */
-    CHECK(st_current(obj,&h)>=0 && st_cfps_legacy,"old geometry remains readable during migration");
+    CHECK(st_current(obj,&h)>=0 && st_older_stride==256u,"old geometry remains readable during migration");
     st_async_drain();
 #else
     CHECK(st_save(obj,next,sizeof next)==0,"sync legacy sound migration");

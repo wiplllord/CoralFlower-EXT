@@ -23,7 +23,28 @@ static void ui_open(uint32_t scr);
 static void cf_pop(uint32_t kind, uint32_t ms);
 _Static_assert(SQ_NPAT <= CF_NUPPER, "song patterns fit the upper keys");
 #define SQ_SONGPG SQ_NPAT                        /* squ.pat: the song */
-static const char *const SQ_TRK_NAME[SQ_NTRK] = {"Chords", "Bass", "Layer 1", "Drums", "Layer 2"};
+static const char *const SQ_TRK_NAME[SQ_NTRK] = {"Chords", "Bass", "Layer 1", "Drums", "Layer 2"
+#ifdef CF_WEB_16
+    , "Layer 3", "Layer 4", "Layer 5", "Layer 6", "Layer 7", "Layer 8", "Layer 9",
+      "Layer 10", "Layer 11", "Layer 12", "Layer 13"
+#endif
+};
+static uint32_t sq_list_track(uint32_t row)
+{
+#ifdef CF_WEB_16
+    return row;                                 /* stable sequencer IDs put DRUMS after LAYER 1 */
+#else
+    return SQ_TRACK[row];
+#endif
+}
+static uint32_t sq_list_row(uint32_t track)
+{
+#ifdef CF_WEB_16
+    return track;
+#else
+    return SQ_PART[track];
+#endif
+}
 
 static struct {
     uint8_t pat;                 /* the pattern shown, SQ_SONGPG: the song */
@@ -44,7 +65,11 @@ static struct {
     uint32_t edit_down;          /* EDIT down in a CHORDS / BASS / LAYER track (0: up): held, SELECT turned moves the
                                   * frame's chord (the owner, 2026-10-20: "если наводишь на цветочек, зажимаешь EDIT и
                                   * крутишь SELECT, то можно перемещать выбранный аккорд") */
-    uint8_t mv, mvi;             /* .. a chord carried: its index in the pattern (it rides with the frame) */
+    uint8_t mv;
+    sq_event_count_t mvi;       /* index of a chord carried with the frame */
+#ifdef CF_WEB_16
+    uint8_t list_first;
+#endif
     uint8_t nofr;                /* the frame hidden (CHORDS / BASS / LAYER): a take began, the keys only sound; a
                                   * SELECT turn, PLAY's stop or EDIT opening a track bring it back (the owner,
                                   * 2026-10-20: "Всё же во время проигрывания нужно, чтобы можно было прописывать",
@@ -93,8 +118,18 @@ static void sq_hint_once(uint32_t bit);
 /* the patterns and the song in flash, seven objects of sq_st, written once a change has rested and nothing sounds
  * (an erase stops the audio ~45 ms: never while the sequencer plays), only the objects that changed */
 #define SQ_CHUNK 3840u
+#ifdef CF_WEB_16
+#define SQ_NCHUNK (7u + CF_EXT_SEQ_CHUNKS)
+#else
 #define SQ_NCHUNK 7u
-static uint32_t sq_chunk_obj(uint32_t k) { return k < 6u ? OBJ_CFSEQ0 + k : OBJ_CFSEQ6; }
+#endif
+static uint32_t sq_chunk_obj(uint32_t k)
+{
+#ifdef CF_WEB_16
+    if (k >= 7u) return OBJ_CFSEQ_EXT + k - 7u;
+#endif
+    return k < 6u ? OBJ_CFSEQ0 + k : OBJ_CFSEQ6;
+}
 static uint8_t sq_dirty;
 static uint32_t sq_changed_ms, sq_retry_ms;
 static uint32_t sq_saved[SQ_NCHUNK];             /* each object's FNV as it was last written or read */
@@ -216,31 +251,44 @@ static void sq_defaults(void)
 static void sq_migrate(uint32_t npat, uint32_t stride)
 {
     uint8_t *raw = (uint8_t *)sq_st.pat;
+    uint32_t ntrk = SQ_LEGACY_TRACKS, hit = __builtin_offsetof(sq_pat6_t, hit);
+#ifdef CF_WEB_16
+    if (stride == sizeof(sq_pat7_t)) {
+        ntrk = 5u;
+        hit = __builtin_offsetof(sq_pat7_t, hit);
+    }
+#endif
     /* Expand backwards in the same RAM buffer. Each old pattern is read
      * completely before writing its new location. */
     for (uint32_t i = npat; i > 0; i--) {
         const uint8_t *old = raw + (i - 1u) * stride;
         sq_pat_t p = {0};
         p.bars = old[0];
-        memcpy(p.ts, old + __builtin_offsetof(sq_pat6_t, ts), SQ_LEGACY_TRACKS);
-        memcpy(p.tb, old + __builtin_offsetof(sq_pat6_t, tb), SQ_LEGACY_TRACKS);
-        memcpy(p.steps, old + __builtin_offsetof(sq_pat6_t, steps), SQ_LEGACY_TRACKS * SQ_BARS);
-        memcpy(&p.nev, old + __builtin_offsetof(sq_pat6_t, nev),
-               __builtin_offsetof(sq_pat6_t, mute) - __builtin_offsetof(sq_pat6_t, nev) + 1u);
-        memcpy(p.hit, old + __builtin_offsetof(sq_pat6_t, hit), sizeof p.hit);
-        memcpy(p.ev, old + __builtin_offsetof(sq_pat6_t, ev), sizeof p.ev);
+        memcpy(p.ts, old + 1u, ntrk);
+        memcpy(p.tb, old + 1u + ntrk, ntrk);
+        memcpy(p.steps, old + 1u + 2u * ntrk, ntrk * SQ_BARS);
+        const uint8_t *meta = old + 1u + ntrk * (2u + SQ_BARS);
+        p.nev = meta[0];
+        p.kit = meta[1]; p.follow = meta[2]; p.tonic = meta[3]; p.scale = meta[4];
+        memcpy(p.dkit, meta + 5u, sizeof p.dkit);
+        p.swing = meta[5u + SQ_NLANE];
+        p.arp = meta[6u + SQ_NLANE] & ((1u << ntrk) - 1u);
+        p.mute = meta[7u + SQ_NLANE] & ((1u << ntrk) - 1u);
+        memcpy(p.hit, old + hit, sizeof p.hit);
+        memcpy(p.ev, old + hit + sizeof p.hit, SQ_OLD_NEV * sizeof(sq_ev_t));
+        if (p.nev > SQ_OLD_NEV) p.nev = SQ_NEV + 1u;
         if (stride == SQ_PAT5)
             memset(p.dlev, 100, sizeof p.dlev);
         else
-            memcpy(p.dlev, old + SQ_PAT5, sizeof p.dlev);
+            memcpy(p.dlev, old + hit + sizeof p.hit + SQ_OLD_NEV * sizeof(sq_ev_t), sizeof p.dlev);
         if (p.bars) {
             /* An empty new track has the old layer's grid and adds no length to the pattern. */
-            p.ts[SQ_LAYER2] = p.ts[SQ_LAYER1];
-            p.tb[SQ_LAYER2] = p.tb[SQ_LAYER1];
-            memcpy(p.steps[SQ_LAYER2], p.steps[SQ_LAYER1], SQ_BARS);
+            for (uint32_t t = ntrk; t < SQ_NTRK; t++) {
+                p.ts[t] = p.ts[SQ_LAYER1];
+                p.tb[t] = p.tb[SQ_LAYER1];
+                memcpy(p.steps[t], p.steps[SQ_LAYER1], SQ_BARS);
+            }
         }
-        p.arp &= (1u << SQ_LEGACY_TRACKS) - 1u;
-        p.mute &= (1u << SQ_LEGACY_TRACKS) - 1u;
         sq_st.pat[i - 1u] = p;
     }
     memset(sq_st.pat + npat, 0, (SQ_NPAT - npat) * sizeof(sq_pat_t));
@@ -264,7 +312,7 @@ static int sq_events_valid(uint32_t npat)
 
 static void sq_load(void)
 {
-    uint32_t k, got = 0, len = 0, npat = SQ_NPAT;
+    uint32_t k, got = 0, len = 0, npat = SQ_NPAT, old_tracks = SQ_NTRK;
     const uint32_t song_off = __builtin_offsetof(sq_store_t, song);
     int ok, migrated = 0;
     sq_defaults();
@@ -281,8 +329,17 @@ static void sq_load(void)
     ok = len == sq_st.size && sq_store_layout(sq_st.magic, len) && sq_st.song.n <= SQ_SONG &&
          sq_st.check == cfs_fnv(&sq_st.song, len - song_off);
     if (ok && sq_st.magic != SQ_MAGIC) {
+#ifdef CF_WEB_16
+        if (sq_st.magic == SQ_MAGIC7) {
+            old_tracks = 5u;
+            sq_migrate(SQ_NPAT, sizeof(sq_pat7_t));
+        } else
+#endif
+        {
         npat = sq_st.size == SQ_STORE6_SIZE ? SQ_NPAT : SQ_OLD_NPAT;
+        old_tracks = SQ_LEGACY_TRACKS;
         sq_migrate(npat, sq_st.magic == SQ_MAGIC5 ? SQ_PAT5 : SQ_PAT6);
+        }
         migrated = 1;
     }
     ok = ok && sq_events_valid(npat);
@@ -290,9 +347,9 @@ static void sq_load(void)
         sq_defaults();
     else {
         if (!(sq_st.song.mute & SQ_MUTE_OWN)) {
-            uint32_t mask = (1u << (migrated ? SQ_LEGACY_TRACKS : SQ_NTRK)) - 1u;
+            uint32_t mask = (1u << old_tracks) - 1u;
             for (k = 0; k < npat; k++)
-                sq_st.pat[k].mute = (uint8_t)(sq_st.song.mute & mask);
+                sq_st.pat[k].mute = (sq_mask_t)(sq_st.song.mute & mask);
             sq_st.song.mute = SQ_MUTE_OWN;
             sq_dirty = !migrated;
         }
@@ -409,16 +466,16 @@ static uint8_t sq_keys_arp(void)
 static const cf_arp_t *sq_arp_settings(void)
 {
     uint32_t l = SQ_PART[squ.trk] - CF_PART_LAYER1;
-    return sq_arp_edit && l < CF_NLAYERS && ((cs.layer_arp_own >> l) & 1u) ? &cs.layer_arp[l] : &cs.arp;
+    return sq_arp_edit && l < CF_NLAYERS && ((cs.layer_arp_own >> l) & 1u) ? cs_layer_arp(&cs, l) : &cs.arp;
 }
 static cf_arp_t *sq_arp_edit_settings(void)
 {
     if (!sq_arp_edit)
         return &cs.arp;
     uint32_t l = SQ_PART[squ.trk] - CF_PART_LAYER1;
-    cs.layer_arp[l] = *sq_arp_settings();
-    cs.layer_arp_own |= (uint8_t)(1u << l);
-    return &cs.layer_arp[l];
+    *cs_layer_arp(&cs, l) = *sq_arp_settings();
+    cs.layer_arp_own |= (uint16_t)(1u << l);
+    return cs_layer_arp(&cs, l);
 }
 static void sq_arp_toggle(void)
 {
@@ -429,7 +486,7 @@ static void sq_arp_toggle(void)
     sqh.busy = 0;                                /* (an action of its own) */
     sq_undo_poll();
     sq_touch();
-    p->arp ^= (uint8_t)(1u << squ.trk);
+    p->arp ^= (sq_mask_t)(1u << squ.trk);
     str_cpy(m, (p->arp >> squ.trk) & 1u ? "ARP on: " : "ARP off: ", sizeof m);
     str_cpy(m + str_len(m), SQ_TRK_NAME[squ.trk], sizeof m - str_len(m));
     cf_message(m);
@@ -852,7 +909,7 @@ static void sq_carry_turn(int d)                  /* SELECT in a track: the fram
         sqh.busy = 0;                            /* (an action of its own: the undo puts it back) */
         sq_undo_poll();
         squ.mv = 1;
-        squ.mvi = (uint8_t)i;
+        squ.mvi = (sq_event_count_t)i;
         squ.bar = p->ev[i].bar;                  /* (the frame on the chord's line, not its start: the frame goes to
                                                   * its start first, so a click moves it one step, not to the frame.
                                                   * rc4 snapped the chord's start to the frame, "не получилось", the
@@ -2148,7 +2205,7 @@ static void sq_knob_turn(int k, int d)
             if ((d > 0) != (p->follow != 0))
                 sq_follow_toggle();
         } else {
-            p->mute ^= (uint8_t)(1u << t);       /* (this pattern's) */
+            p->mute ^= (sq_mask_t)(1u << t);       /* (this pattern's) */
             sq_touch();
         }
         return;
@@ -2253,7 +2310,7 @@ static void sq_pick(int d)
     }
     if (squ.sel_down && !squ.cpy)                /* (the frame moved while SEL is held: no track cleared) */
         squ.sel_down = 0;
-    squ.trk = SQ_TRACK[clampi((int)SQ_PART[squ.trk] + d, 0, SQ_NTRK - 1)];
+    squ.trk = sq_list_track((uint32_t)clampi((int)sq_list_row(squ.trk) + d, 0, SQ_NTRK - 1));
     cf_send_config();                            /* (the keys: the row's sound) */
 }
 

@@ -58,6 +58,14 @@
 #define VA_NPART CF_SYNTH_PARTS
 #define CF_NTAIL 1u                /* as coralflower.c: the tail */
 #define TRK_GLIDE(t) (CF_PART_IS_LAYER((t) - trk) ? (t)->p[P_GLIDE] : 0)
+#ifdef CF_WEB_16
+#define CF_CHORD_POLY 16u
+#define CF_PART_POLY 16u
+#define FM6_POLY 16u
+#define VBUDGET (2u * CF_PART_POLY)
+#define VB_SAME(a, b) ((a) == (b))
+#define VL_TARGET 1000000u       /* host parts have their own slots; the device's measured budget remains unchanged */
+#endif
 #define CF_VLOAD 1                 /* as coralflower.c: voices by the measured load (voice.c); the clock is the HAL's */
 static uint32_t fm1_ticks(void);   /* (emu_hal_fw.h, after the firmware's first part) */
 #define VL_NOW() fm1_ticks()
@@ -114,7 +122,9 @@ static void cf_boot_note(void);    /* as coralflower.c */
 #ifndef CF_CHORD_POLY
 #define CF_CHORD_POLY 12u                             /* as coralflower.c */
 #endif
+#ifndef CF_PART_POLY
 #define CF_PART_POLY 8u
+#endif
 #define mix_block fx_mix_block                        /* fx.c's mix; audio.c gets ChoralRoot's below */
 #ifndef FM6_POLY
 #define FM6_POLY 12                                   /* as coralflower.c: the chords' 12 (voice.c caps the others) */

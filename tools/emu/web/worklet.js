@@ -41,7 +41,8 @@ class FM1 extends AudioWorkletProcessor {
         const ex = (this.ex0 = instance.exports);
         this.mem = ex.memory;
         if (ex._initialize) ex._initialize();
-        if (m.flash && m.flash.byteLength === ex.web_flash_size()) {
+        if (m.flash?.byteLength && (m.flash.byteLength === ex.web_flash_size() ||
+          ex.web_flash_size() > 0x100000 && m.flash.byteLength === 0x100000)) {
           new Uint8Array(this.mem.buffer, ex.web_flash_stage(), m.flash.byteLength).set(new Uint8Array(m.flash));
           ex.web_flash_stage_len(m.flash.byteLength);
         }

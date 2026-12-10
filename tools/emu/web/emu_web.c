@@ -18,7 +18,12 @@
 #include <string.h>
 
 /* ---- the flash "file": emu_flash_open / emu_flash_sync use stdio on emu_flash_path; here it is the stage ---- */
+#include "../../../firmware/src/cf_parts.h"
+#ifdef CF_WEB_16
+#define WEB_FLASH_SIZE CF_WEB_FLASH_SIZE
+#else
 #define WEB_FLASH_SIZE 0x100000u
+#endif
 static uint8_t web_stage[WEB_FLASH_SIZE];
 static uint32_t web_stage_len;                    /* bytes the page put there (0: a fresh flash) */
 static uint32_t web_stage_pos;

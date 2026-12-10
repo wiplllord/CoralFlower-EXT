@@ -18,12 +18,14 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../../..");
-const OUT = path.join(ROOT, "build/emu-web");
-const TMP = process.env.TEST_TMP || path.join(ROOT, "build/emu-web-test");
 const args = new Set(process.argv.slice(2));
+const extended = args.has("--tracks16");
+const OUT = path.join(ROOT, extended ? "build/emu-web-16" : "build/emu-web");
+const TMP = process.env.TEST_TMP || path.join(ROOT, extended ? "build/emu-web-16-test" : "build/emu-web-test");
 fs.mkdirSync(TMP, { recursive: true });
 await import(new URL("./keymap.js", import.meta.url));
 const { BTN, BTN_ROLE, ENC, ENC_ROLE, noteName } = globalThis.FM1;
+console.log("browser emulator: " + path.relative(ROOT, path.join(OUT, "coralflower.wasm")));
 
 let fails = 0;
 const ok = (c, msg) => { console.log(`  ${c ? "ok  " : "FAIL"}  ${msg}`); if (!c) fails++; return c; };
@@ -70,8 +72,8 @@ dump
 
 // ---------------------------------------------------------------- the module, as worklet.js loads it ---
 let stdout = "";
-async function load() {
-  const bytes = fs.readFileSync(path.join(OUT, "coralflower.wasm"));
+async function load(dir = OUT) {
+  const bytes = fs.readFileSync(path.join(dir, "coralflower.wasm"));
   let mem;
   const wasi = {
     clock_time_get: (id, prec, out) => { new DataView(mem.buffer).setBigUint64(out, 0n, true); return 0; },
@@ -176,7 +178,6 @@ const rms = (pcm) => Math.sqrt(pcm.reduce((s, v) => s + (v / 32768) ** 2, 0) / M
 const dumpField = (text, re) => [...text.matchAll(re)].map((m) => m.slice(1));
 
 // ===================================================================================================== 1 ===
-console.log("browser emulator: build/emu-web/coralflower.wasm");
 {   // the page's tables: web_buttons takes the labels in EMU_B_* order (tools/emu/emu_hooks.h), web_enc the EMU_E_* roles
   const h = fs.readFileSync(path.join(ROOT, "tools/emu/emu_hooks.h"), "utf8");
   const eb = /enum\s*{\s*(EMU_B_[^}]*)}/.exec(h)[1].split(",").map((s) => s.trim().replace(/^EMU_B_/, ""))
@@ -257,19 +258,27 @@ const settingsOf = (e) => { stdout = ""; e.web_dump(); return /settings: (\w+), 
   ok(from2 === "loaded" && key2 === key && now2 === now, `flash round trip: settings ${from2}, key ${key2} after a reboot from the saved image`);
 }
 
-// Exercise the five rows through the WASM exports used by the browser controls.
-{
-  const seq = await load();
+function writeTracks(seq, tracks, drums) {
   seq.web_boot();
   runScript(seq, "wait 1900\nbtn SEQ\nbtn SEQ", []);
-  for (const [i, note] of ["C4", "E4", "G4", "D4", "F3"].entries()) {
+  for (let i = 0; i < tracks; i++) {
+    const note = ["C4", "E4", "G4", "D4", "C4", "E4"][i % 6];
     if (i) runScript(seq, "turn ALGORITHM 1", []);
     runScript(seq, "btn EDIT", []);
-    if ([0, 2, 3].includes(i)) runScript(seq, "key C#5 down\nkey C#5 up", []);
-    runScript(seq, `key ${note} down\nkey ${note} up`, []);
-    runScript(seq, i === 4 ? "turn K3 -1" : "turn K3 -3\nturn K1 7", []);
+    if (i !== 1 && i !== drums) runScript(seq, "key C#5 down\nkey C#5 up", []);
+    const key = i === drums ? "F3" : note;
+    runScript(seq, `key ${key} down\nkey ${key} up`, []);
+    runScript(seq, i === drums ? "turn K3 -1" : "turn K3 -3\nturn K1 7", []);
     runScript(seq, "btn SAVE", []);
   }
+}
+
+// Use the original controls, including list scrolling, to program every part.
+{
+  const seq = await load();
+  const tracks = extended ? 16 : 5;
+  const channels = extended ? Array.from({ length: 16 }, (_, i) => i) : [0, 1, 2, 3, 9];
+  writeTracks(seq, tracks, extended ? 3 : 4);
   const drainAudio = () => {
     while (seq.web_avail()) seq.web_render(Math.min(1024, seq.web_avail()));
   };
@@ -277,12 +286,13 @@ const settingsOf = (e) => { stdout = ""; e.web_dump(); return /settings: (\w+), 
   const check = [];
   const play = runScript(seq, "wav on\nbtn PLAY\nwait 50\nexpect sound\ndump", check);
   const started = new Set(play.midi.filter((p) => ((p >> 8) & 0xf0) === 0x90 && (p >>> 24)).map((p) => (p >> 8) & 0xf));
-  ok([0, 1, 2, 3, 9].every((ch) => started.has(ch)), "five-track playback sends notes on MIDI channels 1, 2, 3, 4 and 10");
-  ok(check[0][1] && [0, 1, 2, 3, 4].every((part) => voicesOf(check[1][2], part) > 0),
-     "all five parts render audio concurrently in WebAssembly");
-  const muted = runScript(seq, "turn ALGORITHM -1\nturn K4 1\nwait 40", []);
+  ok(channels.every((ch) => started.has(ch)), `${tracks}-track playback sends notes on every expected MIDI channel`);
+  ok(check[0][1] && Array.from({ length: tracks }, (_, part) => part).every((part) => voicesOf(check[1][2], part) > 0),
+     `all ${tracks} parts render audio concurrently in WebAssembly`);
+  const muted = runScript(seq, (extended ? "" : "turn ALGORITHM -1\n") + "turn K4 1\nwait 40", []);
   const ended = new Set(muted.midi.filter((p) => ((p >> 8) & 0xf0) === 0x80).map((p) => (p >> 8) & 0xf));
-  ok(ended.has(3) && [0, 1, 2].every((ch) => !ended.has(ch)), "muting LAYER 2 releases its MIDI notes only");
+  ok(ended.has(extended ? 15 : 3) && [0, 1, 2].every((ch) => !ended.has(ch)),
+     `muting LAYER ${extended ? 13 : 2} releases its MIDI notes only`);
   runScript(seq, "turn K4 -1", []);
   drainAudio();
 
@@ -294,12 +304,30 @@ const settingsOf = (e) => { stdout = ""; e.web_dump(); return /settings: (\w+), 
   }
   ts.sort((a, b) => a - b);
   const avg = ts.reduce((a, b) => a + b, 0) / ts.length, budget = 128 / 44.1;
-  ok(ts[ts.length - 1] < budget * 4, `five-track render (128 frames, budget ${budget.toFixed(2)} ms): avg ${avg.toFixed(3)} ms, ` +
+  ok(ts[Math.floor(ts.length * 0.99)] < budget, `${tracks}-track render (128 frames, budget ${budget.toFixed(2)} ms): avg ${avg.toFixed(3)} ms, ` +
      `99th ${ts[Math.floor(ts.length * 0.99)].toFixed(3)} ms, max ${ts[ts.length - 1].toFixed(3)} ms (node, this machine)`);
+  if (extended) {
+    runScript(seq, "btn PLAY\nwait 4300", []);
+    const old = await load(path.join(ROOT, "build/emu-web"));
+    writeTracks(old, 5, 4);
+    runScript(old, "wait 4300", []);
+    for (const [source, expected] of [[seq, channels], [old, [0, 1, 2, 3, 9]]]) {
+      const restored = await load();
+      const size = source.web_flash_size();
+      new Uint8Array(restored.memory.buffer, restored.web_flash_stage(), size).set(
+        new Uint8Array(source.memory.buffer, source.web_flash(), size));
+      restored.web_flash_stage_len(size);
+      restored.web_boot();
+      const replay = runScript(restored, "wait 1900\nbtn SEQ\nbtn SEQ\nbtn PLAY\nwait 60", []);
+      const found = new Set(replay.midi.filter((p) => ((p >> 8) & 0xf0) === 0x90 && (p >>> 24)).map((p) => (p >> 8) & 0xf));
+      ok(expected.every((ch) => found.has(ch)), size === seq.web_flash_size()
+        ? "16-track autosave restores every track" : "five-track CFQ7 NOR image migrates and all original tracks play");
+    }
+  }
 }
 
 // ===================================================================================================== 2 ===
-if (!args.has("--no-native")) {
+if (!args.has("--no-native") && !extended) {
   console.log("determinism against the native headless runner (tools/emu/cf_headless.sh)");
   const dir = path.join(TMP, "native"), scr = path.join(TMP, "web_test_native.txt");
   fs.rmSync(dir, { recursive: true, force: true });
@@ -338,7 +366,9 @@ if (!args.has("--no-page")) {
   else {
     const site = path.join(TMP, "site");
     fs.rmSync(site, { recursive: true, force: true });
-    execFileSync("sh", [path.join(ROOT, "tools/make_site.sh"), site], { cwd: ROOT, stdio: "pipe" });
+    execFileSync("sh", [path.join(ROOT, "tools/make_site.sh"), site], {
+      cwd: ROOT, stdio: "pipe", env: { ...process.env, CF_WEB_TRACKS: extended ? "16" : "5" },
+    });
     const port = 18000 + Math.floor(Math.random() * 2000);
     const srv = spawn(process.env.PYTHON || "python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1"], { cwd: site, stdio: "ignore" });
     await new Promise((r) => setTimeout(r, 800));

@@ -35,9 +35,13 @@ typedef struct {
     uint32_t check;                       /* FNV-1a of s */
     cf_set_t s;
 } cf_rec_t;
-_Static_assert(sizeof(cf_rec_t) <= ST_LOG_MAX, "settings: a record fits one log entry");
-_Static_assert(__builtin_offsetof(cf_set_t, snd_layer2) == 188u && sizeof(cf_set_t) == 208u,
-               "LAYER 2 settings follow the legacy settings");
+_Static_assert(sizeof(cf_rec_t) <= ST_LMAX(CF_SET_OBJ), "settings: a record fits one log entry");
+_Static_assert(__builtin_offsetof(cf_set_t, snd_layer2) == 188u, "LAYER 2 settings follow the legacy settings");
+#ifdef CF_WEB_16
+_Static_assert(__builtin_offsetof(cf_set_t, snd_extra) == 208u, "append settings after the five-track record");
+#else
+_Static_assert(sizeof(cf_set_t) == 208u, "five-track settings layout");
+#endif
 _Static_assert(__builtin_offsetof(cf_set_t, notes_in) == 172u && __builtin_offsetof(cf_set_t, mark) == 174u &&
                __builtin_offsetof(cf_set_t, in_ch) == 175u,
                "settings: NOTES IN, the ARP's byte, 0.5's mark and IN CH sit where 0.4.x keeps the looper's four");
@@ -157,8 +161,8 @@ static void cfs_sanitize(cf_set_t *s)
         s->arp = d.arp;
     s->layer_arp_own &= (1u << CF_NLAYERS) - 1u;
     for (i = 0; i < CF_NLAYERS; i++)
-        if (!cfs_arp_valid(&s->layer_arp[i]))
-            s->layer_arp_own &= (uint8_t)~(1u << i);
+        if (!cfs_arp_valid(cs_layer_arp(s, i)))
+            s->layer_arp_own &= (uint16_t)~(1u << i);
     if (s->mark != CF_SET_MARK05) {               /* (an older build's record: these two bytes were its looper's BARS
                                                    * and MODE, set in 0.3.1 or never) */
         s->notes_in = d.notes_in;
@@ -207,7 +211,7 @@ static int cf_settings_load(void)
         if ((uint32_t)OBJ_CFEDIT0 + (uint32_t)n == OBJ_CFPSND) {
             st_hdr_t h;
             /* Tidying an old log would roll it into the new stride at boot. */
-            if (st_current(OBJ_CFPSND, &h) >= 0 && st_cfps_legacy)
+            if (st_current(OBJ_CFPSND, &h) >= 0 && st_older_stride)
                 continue;
         }
         for (k = 0; k < 3u && st_tidy((uint32_t)OBJ_CFEDIT0 + (uint32_t)n) > 0; k++)
@@ -225,6 +229,10 @@ static int cf_settings_load(void)
         return 0;
     cs_defaults(&cs);
     memcpy(&cs, &cf_rec.s, cf_rec.size);
+#ifdef CF_WEB_16
+    if (cf_rec.size <= __builtin_offsetof(cf_set_t, snd_extra))
+        cs.layer_arp_own &= 3u;
+#endif
     cfs_sanitize(&cs);
     cfs_saved = cfs_seen = cfs_fnv(&cs, sizeof cs);
     cfs_loaded = 1;
@@ -368,8 +376,13 @@ static int cfps_record_valid(const cfps_rec_t *r, uint32_t len)
     uint32_t check;
     if (len == sizeof *r)
         return cfps_valid(r);
-    if ((len != CFPS_OLD_SIZE && len != CFPS_V8_SIZE) || r->magic != CFPS_MAGIC ||
-        (r->npat != SQ_OLD_NPAT && r->npat != SQ_NPAT) || r->ntrk != CFPS_LEGACY_PARTS ||
+    if (len < 12u || r->magic != CFPS_MAGIC ||
+        (r->npat != SQ_OLD_NPAT && r->npat != SQ_NPAT) ||
+#ifdef CF_WEB_16
+        (r->ntrk != CFPS_LEGACY_PARTS && !(r->ntrk == 4u && r->npat == SQ_NPAT)) ||
+#else
+        r->ntrk != CFPS_LEGACY_PARTS ||
+#endif
         len != CFPS_SIZE(r->npat, r->ntrk))
         return 0;
     memcpy(&check, (const uint8_t *)r + len - sizeof check, sizeof check);
@@ -395,7 +408,7 @@ static void cfps_load(void)
              * into pattern I's first reference. Save only after a real edit;
              * idle tidy must not roll the old log into the new stride either. */
             const uint8_t *refs = (const uint8_t *)&r + __builtin_offsetof(cfps_rec_t, r);
-            uint32_t row = CFPS_LEGACY_PARTS * sizeof(cf_sref_t);
+            uint32_t row = r.ntrk * sizeof(cf_sref_t);
             for (uint32_t i = 0; i < r.npat; i++)
                 memcpy(cfps.r[i], refs + i * row, row);
             cfps.check = cfps_saved = cfps_seen = cfps_check();
@@ -475,6 +488,10 @@ _Static_assert(sizeof(cfk_rec_t) <= ST_LMAX(OBJ_CFEDIT0) && sizeof(cfk_rec_t) <=
 #define CFK_OBJ(part) ((part) == CF_PART_LAYER2 ? OBJ_CFEDIT_LAYER2 : (uint32_t)OBJ_CFEDIT0 + (part))
 static uint32_t cfk_obj(uint32_t st)
 {
+#ifdef CF_WEB_16
+    if (st > CF_PART_LAYER2 && st < CF_SYNTH_PARTS)
+        return OBJ_CFEDIT_EXT + st - CF_PART_LAYER2 - 1u;
+#endif
     return st < CF_SYNTH_PARTS ? CFK_OBJ(st) : (uint32_t)OBJ_CFTWK0 + st - CF_SYNTH_PARTS;
 }
 

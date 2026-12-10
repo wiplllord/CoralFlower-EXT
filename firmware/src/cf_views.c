@@ -414,7 +414,8 @@ static uint32_t cv_m_sq[CF_NPART];                      /* (the sequencer's LAYE
  * sequencer's LAYER and DRUMS), a pulse down a lane for each note that goes out; cut when MIDI OUT is off */
 static void view_midi(int x0)
 {
-    static const char *const NM[CF_NPART] = {"CHORD", "BASS", "LAYER 1", "LAYER 2", "DRUMS"};
+    static const char *const NM[] = {"CHORD", "BASS", "LAYER 1", "LAYER 2", "DRUMS"};
+    static const uint8_t parts[] = {CF_PART_CHORD, CF_PART_BASS, CF_PART_LAYER1, CF_PART_LAYER2, CF_PART_DRUMS};
     int ym = VIEW_Y + 32, xa = x0 + 54, xb = x0 + 160, p, i;
     int on = cs.midi_out, page = cu.page[SCR_GLO], chs = page == GLO_CHANNELS || page == GLO_CHANNELS2;
     uint8_t ch[CF_NPART];
@@ -453,8 +454,9 @@ static void view_midi(int x0)
         fb_text_c(&CF_FONT_MICRO, x0 + 30, ym - 26, "CLOCK OUT", on ? C_ACC(1) : FL_INK3, 1);
         fb_rect(x0 + 28, ym - 19, 4, 4, lit && on ? C_ACC(0) : FL_BG3);
     }
-    for (p = 0; p < (int)CF_NPART; p++) {
-        int lane = ym - 29 + p * (chs ? 16 : 13), mid = (xa + xb) / 2;
+    for (uint32_t lane_index = 0; lane_index < NELEM(parts); lane_index++) {
+        p = parts[lane_index];
+        int lane = ym - 29 + (int)lane_index * (chs ? 16 : 13), mid = (xa + xb) / 2;
         uint8_t c = on ? (p ? FL_INK2 : C_ACC(1)) : FL_BG3;
         char b[8];
         fb_line(x0 + 48, ym, xa, lane, c);
@@ -472,7 +474,7 @@ static void view_midi(int x0)
                     fb_rect(px - 2, lane - 2, 5, 5, p ? FL_INK : C_ACC(0));
                 }
             }
-        fb_text_halo(&CF_FONT_UI, xa + 6, lane - 6, NM[p], on ? FL_INK2 : FL_INK3, FL_BG, 1);
+        fb_text_halo(&CF_FONT_UI, xa + 6, lane - 6, NM[lane_index], on ? FL_INK2 : FL_INK3, FL_BG, 1);
         fb_rbox(xb, lane - 7, 46, 14, 3, on ? cf_panel(2) : cf_panel(1));
         if ((page == GLO_CHANNELS && p != CF_PART_LAYER2) || (page == GLO_CHANNELS2 && p == CF_PART_LAYER2))
             fb_rframe(xb, lane - 7, 46, 14, C_ACC(1));

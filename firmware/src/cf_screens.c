@@ -262,7 +262,8 @@ static void draw_sel(void)
 /* ENV: the envelope's shape, drawn over the plant */
 static void draw_env(void)
 {
-    static const char *const TGT[CF_SYNTH_PARTS + 1] = {"Chord + bass", "Chord", "Bass", "Layer 1", "Layer 2"};
+    static const char *const TGT[] = {"Chord + bass", "Chord", "Bass"};
+    uint32_t target = cu.env_tgt % (CF_SYNTH_PARTS + 1u);
     int a = cf_env_get(env_part(), 0), d = cf_env_get(env_part(), 1), sl = cf_env_get(env_part(), 2);
     int r = cf_env_get(env_part(), 3), x0 = 16, yb = Y_VIEW + H_VIEW - 14, yt = Y_VIEW + 50;
     int xa = x0 + 8 + a * 44 / 99, xd = xa + 8 + d * 44 / 99, xs = xd + 40, xr = xs + 8 + r * 50 / 99;
@@ -270,8 +271,8 @@ static void draw_env(void)
     flora_render(&flo, &fl_cv);
     draw_plant(Y_VIEW);
     fb_veil(0, Y_VIEW, FB_W, H_VIEW, FL_BG);   /* (the plant faint: the picture leads) */
-    draw_head(TGT[cu.env_tgt % NELEM(TGT)]);
-    draw_pager((int)(cu.env_tgt % NELEM(TGT)), NELEM(TGT), 1, 0);
+    draw_head(target < NELEM(TGT) ? TGT[target] : SQ_TRK_NAME[SQ_TRACK[target - 1u]]);
+    draw_pager((int)target, CF_SYNTH_PARTS + 1u, 1, 0);
     fb_hline(x0, yb, 210, FL_BG3);
     fb_line(x0, yb, xa, yt, C_ACC(1));
     fb_line(xa, yt, xd, ys, C_ACC(1));
@@ -517,10 +518,15 @@ static int cf_intro_draw(uint32_t dt);
 static void cf_ui_draw(void)
 {
     const char *title = SCR_NAME[cu.scr];
+    char arp_title[18];
     if (cu.scr == SCR_SQED)
         title = SQ_TRK_NAME[squ.trk];
-    else if (cu.scr == SCR_ARP && sq_arp_edit)
-        title = squ.trk == SQ_LAYER2 ? "LAYER 2 ARP" : "LAYER 1 ARP";
+    else if (cu.scr == SCR_ARP && sq_arp_edit) {
+        str_cpy(arp_title, "LAYER ", sizeof arp_title);
+        kint(arp_title + 6, SQ_PART[squ.trk] - CF_PART_LAYER1 + 1u, 0);
+        str_cpy(arp_title + str_len(arp_title), " ARP", sizeof arp_title - str_len(arp_title));
+        title = arp_title;
+    }
     CFU_MARK(CFU_DRAW);
     fb_unclip();
     if (cf_intro_draw(cu.frame_dt)) {

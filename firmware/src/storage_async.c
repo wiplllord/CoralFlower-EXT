@@ -2,7 +2,11 @@
 /* One background autosave, in the existing A/B + delta format. Only planning
  * uses st_buf. Progress/verification must leave that shared scratch untouched:
  * a foreground st_put may drain this job with its own source already in it. */
+#ifdef CF_WEB_16
+#define ST_ASYNC_MAX 2048u
+#else
 #define ST_ASYNC_MAX 512u
+#endif
 #ifndef ST_ASYNC_IO
 /* Emulator without the NOR timing model: the same transaction state machine,
  * with one immediate low-level command per step. */

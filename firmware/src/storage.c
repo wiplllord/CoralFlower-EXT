@@ -51,6 +51,10 @@ enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_FM6BANK 
        OBJ_CFBLE,                             /* device-local radio identity/bonds, A0000/A1000; no musical backup */
        OBJ_CFSEQ6,                            /* seventh chunk: A2000/A3000, existing IDs stay fixed */
        OBJ_CFEDIT_LAYER2,                     /* A4000/A5000: HOME sound tweaks for LAYER 2 */
+#ifdef CF_WEB_16
+       OBJ_CFSEQ_EXT, OBJ_CFEDIT_EXT = OBJ_CFSEQ_EXT + CF_EXT_SEQ_CHUNKS,
+       OBJ_CF_EXT_END = OBJ_CFEDIT_EXT + CF_EXT_LAYERS - 1u,
+#endif
 #endif
        OBJ_COUNT
 #endif
@@ -92,6 +96,10 @@ static uint32_t st_crc32(const void *p, uint32_t n)   /* zlib CRC-32, 4 bits per
 
 static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy A (0) / B (1) */
 {
+#ifdef CF_WEB_16
+    if (obj >= OBJ_CFSEQ_EXT && obj <= OBJ_CF_EXT_END)
+        return 0x100000u + (2u * (obj - OBJ_CFSEQ_EXT) + copy) * ST_SECTOR;
+#endif
     if (obj == OBJ_SETTINGS)
         return 0xFC000u + copy * ST_SECTOR;
     if (obj == OBJ_FM6BANK)
@@ -160,9 +168,18 @@ static uint8_t st_buf[ST_PAYLOAD_MAX] __attribute__((aligned(4)));
 /* the old looper's object keeps the drum machine's record since 0.6 (cf_dmui.c), a log of 256-byte entries too, once
  * no loop of 0.3.1 waits in it (dm_load: such a loop's record is longer than an entry) */
 static uint8_t st_loop_log;
+#ifdef CF_WEB_16
+#define ST_EXT_EDIT(obj) ((obj) >= OBJ_CFEDIT_EXT && (obj) <= OBJ_CF_EXT_END)
+#else
+#define ST_EXT_EDIT(obj) 0
+#endif
 #define ST_LOGGED(obj) ((obj) == (uint32_t)(ST_LOG_OBJ) || ((obj) >= OBJ_CFEDIT0 && (obj) <= OBJ_CFTWK7) || (obj) == OBJ_CFEDIT_LAYER2 || \
-                        ((obj) == OBJ_CFLOOP && st_loop_log))
+                        ST_EXT_EDIT(obj) || ((obj) == OBJ_CFLOOP && st_loop_log))
+#ifdef CF_WEB_16
+#define ST_LSZ(obj) ((obj) == OBJ_CFPSND ? 2048u : (obj) == OBJ_CFLOOP ? 256u : 512u)
+#else
 #define ST_LSZ(obj) ((obj) == (uint32_t)(ST_LOG_OBJ) || (obj) == OBJ_CFLOOP ? 256u : 512u)
+#endif
 #else
 #define ST_LOGGED(obj) 0
 #define ST_LSZ(obj) 256u
@@ -171,17 +188,18 @@ static uint8_t st_loop_log;
  * The selected copy owns this main-loop-only geometry until the next lookup.
  * New entry-zero headers mark their stride, even for an empty restored object. */
 #ifdef ST_LOG_OBJ
-static uint8_t st_cfps_legacy;
-#define ST_RLSZ(obj) ((obj) == OBJ_CFPSND && st_cfps_legacy ? 256u : ST_LSZ(obj))
+static uint16_t st_older_stride;
+#define ST_STRIDE_VERSIONED(obj) ((obj) == OBJ_CFPSND || (ST_LSZ(obj) > 256u && (obj) == (uint32_t)ST_LOG_OBJ))
+#define ST_RLSZ(obj) (ST_STRIDE_VERSIONED(obj) && st_older_stride ? st_older_stride : ST_LSZ(obj))
 static uint32_t st_write_how(uint32_t obj, uint32_t how)
 {
-    if (obj == OBJ_CFPSND && st_cfps_legacy) {
-        st_cfps_legacy = 0;
+    if (ST_STRIDE_VERSIONED(obj) && st_older_stride) {
+        st_older_stride = 0;
         how |= 2u;                              /* ST_ROLL: new geometry starts in the other copy */
     }
     return how;
 }
-#define ST_STRIDE_MARK(obj) ((obj) == OBJ_CFPSND ? 512u : 0xFFFFFFFFu)
+#define ST_STRIDE_MARK(obj) (ST_STRIDE_VERSIONED(obj) ? ST_LSZ(obj) : 0xFFFFFFFFu)
 #else
 #define ST_RLSZ(obj) ST_LSZ(obj)
 #define st_write_how(obj, how) (how)
@@ -319,8 +337,12 @@ static int st_newest(uint32_t obj, uint32_t copy, st_hdr_t *h)
     uint32_t e;
     st_hdr_t x;
 #ifdef ST_LOG_OBJ
-    if (obj == OBJ_CFPSND)
-        st_cfps_legacy = h->rsv[1] != 512u && h->len <= 224u;
+    st_older_stride = 0;
+    if (ST_STRIDE_VERSIONED(obj) && h->rsv[1] != ST_LSZ(obj)) {
+        uint32_t old_stride = h->rsv[1] == 512u || h->len > 224u ? 512u : 256u;
+        if (old_stride != ST_LSZ(obj))
+            st_older_stride = (uint16_t)old_stride;
+    }
 #endif
     for (e = ST_LOGGED(obj) ? st_ln(obj) - 1u : 0u; e; e--)
         if (st_head(obj, copy, e, &x) == 0 && x.seq - h->seq - 1u < 0x80000000u && st_body(obj, copy, e, &x) == 0)

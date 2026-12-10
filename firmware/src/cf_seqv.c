@@ -576,13 +576,26 @@ static void draw_sq_tracks(void)
             play_ticks = ticks;
         }
     }
-    for (uint32_t row = 0; row < SQ_NTRK; row++) {
-        r = SQ_TRACK[row];
+    uint32_t first = 0, visible = SQ_NTRK;
+#ifdef CF_WEB_16
+    visible = 5u;
+    uint32_t selected = sq_list_row(squ.trk);
+    if (selected < squ.list_first)
+        squ.list_first = (uint8_t)selected;
+    else if (selected >= squ.list_first + visible)
+        squ.list_first = (uint8_t)(selected + 1u - visible);
+    first = squ.list_first;
+    if (first) fb_text(&CF_FONT_UI, 231, SQT_Y - 9, "^", FL_INK2, 1);
+    if (first + visible < SQ_NTRK)
+        fb_text(&CF_FONT_UI, 231, SQT_Y + (int)(visible * SQT_PITCH) - 1, "v", FL_INK2, 1);
+#endif
+    for (uint32_t row = 0; row < visible; row++) {
+        r = sq_list_track(first + row);
         int y = SQT_Y + (int)row * SQT_PITCH, sel = r == squ.trk, mute = (p->mute >> r) & 1u, ym = y + SQT_H / 2;
         int has = !sq_empty(p) && (r == SQ_DRUMS ? sq_drums(p) : r == SQ_BASS ? sq_own(p, SQ_BASS) :
                                    sq_count(p, r) > 0);   /* (Bass: by its window, as the playback follows the chords
                                                   * when it has nothing there: 0.7) */
-        sq_ink_t k = r == SQ_DRUMS ? sq_lane_ink(0) : sq_root_ink(r == SQ_BASS ? 7u : r == SQ_LAYER1 ? 4u : r == SQ_LAYER2 ? 9u : 0u);
+        sq_ink_t k = r == SQ_DRUMS ? sq_lane_ink(0) : sq_root_ink(r == SQ_BASS ? 7u : r == SQ_LAYER1 ? 4u : sq_layer(r) ? 9u : 0u);
         fb_rbox(6, y, 228, SQT_H, 3, sel ? cf_panel(2) : FL_BG1);
         if (sel && squ.sel_down && !squ.cpy && sq_track_has(p, r)) {   /* SEL held: the row fills as the seconds go
                                                   * (then it clears) */
@@ -610,7 +623,7 @@ static void draw_sq_tracks(void)
     }
     /* what the lower knob does here: the top bar has room for one hint (0.7, the owner's pick: a caption at the
      * bottom, where the song's sits) */
-    draw_chip_text_c(SQT_Y + SQ_NTRK * SQT_PITCH + 2, "[ALGO] track  [EDIT] open it", FL_INK2);
+    draw_chip_text_c(SQT_Y + visible * SQT_PITCH + 2, "[ALGO] track  [EDIT] open it", FL_INK2);
     if (squ.sel_down && !squ.cpy && squ.pat < SQ_NPAT && sq_track_has(p, squ.trk)) {
         /* SEL held on a track: what will happen, the seconds left to it, how to keep it (the owner, 2026-10-19: three
          * seconds, a countdown, "чтобы пользователь понимал что произойдёт") */

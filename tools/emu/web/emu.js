@@ -246,26 +246,34 @@
   addEventListener("blur", () => releaseSrc((s) => s.startsWith("kb") || s === "esc" || s === "fine"));   // no stuck notes
 
   // ------------------------------------------------------------------------- the flash (IndexedDB) ---
-  const db = () => new Promise((ok, no) => {
-    const r = indexedDB.open("coralflower-fm1", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+  const extendedFlash = false;  // set in the generated 16-track build
+  const flashDB = extendedFlash ? "coralflower-fm1-ext-16" : "coralflower-fm1";
+  const db = (name) => new Promise((ok, no) => {
+    const r = indexedDB.open(name, 1);
+    if (name !== flashDB) r.onupgradeneeded = () => r.transaction.abort();
+    else r.onupgradeneeded = () => r.result.createObjectStore("kv");
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
   });
-  const kv = async (mode, f) => {
-    const d = await db();
+  const kv = async (mode, f, name = flashDB) => {
+    const d = await db(name);
     return new Promise((ok, no) => {
       const t = d.transaction("kv", mode), r = f(t.objectStore("kv"));
       t.oncomplete = () => { d.close(); ok(r.result); };
       t.onerror = () => { d.close(); no(t.error); };
     });
   };
+  const readFlash = (name) => kv("readonly", (s) => s.get("flash"), name).catch(() => null);
   const flashLoad = () => Promise.race([   // (storage can be blocked or hang: then a fresh flash)
-    kv("readonly", (s) => s.get("flash")).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 1500))]);
+    (async () => {
+      const current = await readFlash(flashDB);
+      if (!extendedFlash || current != null) return current;
+      return await readFlash("coralflower-fm1-ext") || await readFlash("coralflower-fm1");
+    })(), new Promise((ok) => setTimeout(() => ok(null), 1500))]);
   const flashSave = (buf) => kv("readwrite", (s) => s.put(buf, "flash")).catch((e) => status("Couldn’t save your data in this browser: " + e));
   $("reset").onclick = async () => {
     if (!confirm("Forget the settings, sounds and patterns saved in this browser?")) return;
-    await kv("readwrite", (s) => s.delete("flash")).catch(() => {});
+    await kv("readwrite", (s) => extendedFlash ? s.put(new ArrayBuffer(0), "flash") : s.delete("flash")).catch(() => {});
     location.reload();
   };
 
@@ -297,7 +305,7 @@
       if (ex._initialize) ex._initialize();
       status("Loading your saved data\u2026");
       const f = await flashLoad();
-      if (f && f.byteLength === ex.web_flash_size()) {
+      if (f?.byteLength && (f.byteLength === ex.web_flash_size() || extendedFlash && f.byteLength === 0x100000)) {
         new Uint8Array(mem.buffer, ex.web_flash_stage(), f.byteLength).set(new Uint8Array(f));
         ex.web_flash_stage_len(f.byteLength);
       }

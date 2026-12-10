@@ -51,12 +51,21 @@ enum { CRB_INFO = 1, CRB_LIST = 65, CRB_GET, CRB_PUT, CRB_RESTART = 72, CRB_USB_
 #define CFB_EDIT 56u                                 /* 56..58: the sounds' unsaved edits (OBJ_CFEDIT0..2) */
 #define CFB_PSND 59u                                 /* 59: the patterns' own sounds (OBJ_CFPSND, 0.5) */
 #define CFB_TWK 60u                                  /* 60..67: the tweaked pattern sounds (OBJ_CFTWK0..7, 0.5) */
+#ifdef CF_WEB_16
+#define CFB_SEQ_EXT 70u
+#define CFB_EDIT_EXT (CFB_SEQ_EXT + CF_EXT_SEQ_CHUNKS)
+#endif
 static const uint8_t CRB_IDS[] = {6, 7, 8, CRB_VA, CRB_FM6S, CRB_FM6S + 1u, CFB_SET, CFB_LOOP,
                                   CFB_SEQ, CFB_SEQ + 1u, CFB_SEQ + 2u, CFB_SEQ + 3u, CFB_SEQ + 4u, CFB_SEQ + 5u, CFB_SEQ6,
                                   CFB_EDIT, CFB_EDIT + 1u, CFB_EDIT + 2u, CFB_EDIT_LAYER2, CFB_PSND,
                                   CFB_TWK, CFB_TWK + 1u, CFB_TWK + 2u, CFB_TWK + 3u, CFB_TWK + 4u, CFB_TWK + 5u,
-                                  CFB_TWK + 6u, CFB_TWK + 7u};
-_Static_assert(SQ_NCHUNK == 7u, "backup: one id per sequencer object");
+                                  CFB_TWK + 6u, CFB_TWK + 7u
+#ifdef CF_WEB_16
+                                  , 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81,
+                                    82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93,
+                                    94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104
+#endif
+};
 #define CRB_N ((uint32_t)sizeof CRB_IDS)
 /* an FM6 bank of earlier firmware, as fm6_bank.c fm6_bank_import takes it at boot: Felucca 1.0's (27 records, version
  * 1) or Melodee's before its version 2 (32 packed voices) */
@@ -157,6 +166,12 @@ static int crb_index(uint32_t id)
 }
 static uint32_t crb_obj(uint32_t id)                 /* storage.c's object of an id */
 {
+#ifdef CF_WEB_16
+    if (id >= CFB_EDIT_EXT && id < CFB_EDIT_EXT + CF_EXT_LAYERS)
+        return OBJ_CFEDIT_EXT + id - CFB_EDIT_EXT;
+    if (id >= CFB_SEQ_EXT && id < CFB_SEQ_EXT + CF_EXT_SEQ_CHUNKS)
+        return sq_chunk_obj(7u + id - CFB_SEQ_EXT);
+#endif
     if (id == CFB_SET)
         return CF_SET_OBJ;
     if (id == CFB_LOOP)
@@ -271,6 +286,16 @@ static void crb_get(const uint8_t *a, uint32_t n)
 /* ------------------------------------------------------------------ PUT --- */
 static int crb_size_ok(uint32_t id, uint32_t len)   /* a begin's size for this id (0: the object erased) */
 {
+#ifdef CF_WEB_16
+    if (id >= CFB_EDIT_EXT && id < CFB_EDIT_EXT + CF_EXT_LAYERS)
+        return !len || len == sizeof(cfk_rec_t);
+    if (id >= CFB_SEQ_EXT && id < CFB_SEQ_EXT + CF_EXT_SEQ_CHUNKS)
+        return !len || len == sq_chunk_len(7u + id - CFB_SEQ_EXT);
+    if (id == CFB_PSND && len == CFPS_SIZE(SQ_NPAT, 4u))
+        return 1;
+    if (id == CFB_SEQ6 && len == SQ_PAT_OFFSET + SQ_NPAT * sizeof(sq_pat7_t) - 6u * SQ_CHUNK)
+        return 1;
+#endif
     if (id == 6u || id == 7u)
         return !len || len == sizeof(up_bank_t);
     if (id == 8u)
@@ -356,8 +381,15 @@ static uint32_t crb_commit(void)
         cf_message("Patterns restored: restart");
         return 0;
     }
-    if ((id >= CFB_EDIT && id < CFB_EDIT + CFPS_LEGACY_PARTS) || id == CFB_EDIT_LAYER2) {
+    if ((id >= CFB_EDIT && id < CFB_EDIT + CFPS_LEGACY_PARTS) || id == CFB_EDIT_LAYER2
+#ifdef CF_WEB_16
+        || (id >= CFB_EDIT_EXT && id < CFB_EDIT_EXT + CF_EXT_LAYERS)
+#endif
+    ) {
         uint32_t part = id == CFB_EDIT_LAYER2 ? CF_PART_LAYER2 : id - CFB_EDIT;
+#ifdef CF_WEB_16
+        if (id >= CFB_EDIT_EXT) part = CF_PART_LAYER2 + 1u + id - CFB_EDIT_EXT;
+#endif
         if (len && !cfk_valid((const cfk_rec_t *)raw, part))
             return 2;
         if (st_save(crb_obj(id), raw, len))
@@ -366,7 +398,11 @@ static uint32_t crb_commit(void)
         cf_message("Sounds restored: restart");
         return 0;
     }
-    if ((id >= CFB_SEQ && id < CFB_SEQ + 6u) || id == CFB_SEQ6) {
+    if ((id >= CFB_SEQ && id < CFB_SEQ + 6u) || id == CFB_SEQ6
+#ifdef CF_WEB_16
+        || (id >= CFB_SEQ_EXT && id < CFB_SEQ_EXT + CF_EXT_SEQ_CHUNKS)
+#endif
+    ) {
         /* A store chunk: the first holds its head; sq_load checks the whole
          * record at restart, including its length and FNV checksum. */
         uint32_t head[2];                            /* magic, size (read as bytes: the store outgrows cfb_raw) */

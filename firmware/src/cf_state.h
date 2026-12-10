@@ -91,9 +91,16 @@ typedef struct {
                                   * padding byte: its size stays, 0.4.1 reads it */
     uint16_t snd_layer2;         /* appended after the 188-byte settings of CoralFlower 8.0.1 */
     uint8_t level_layer2, ch_layer2;
-    cf_arp_t layer_arp[CF_NLAYERS];
+    cf_arp_t layer_arp[2];
+#ifdef CF_WEB_16
+    uint16_t layer_arp_own;     /* the reserved CFQ7 settings byte is now the high byte */
+    uint16_t snd_extra[CF_EXT_LAYERS];
+    uint8_t level_extra[CF_EXT_LAYERS];
+    cf_arp_t arp_extra[CF_EXT_LAYERS];
+#else
     uint8_t layer_arp_own;      /* bit per layer: otherwise it follows the global ARP settings */
     uint8_t ext_reserved;
+#endif
 } cf_set_t;
 #define CF_RESUME_ON 0x80u
 #define CF_RESUME_SONG 0x40u
@@ -102,8 +109,20 @@ typedef struct {
 
 static cf_set_t cs;
 
+static cf_arp_t *cs_layer_arp(cf_set_t *s, uint32_t layer)
+{
+#ifdef CF_WEB_16
+    if (layer >= 2u) return &s->arp_extra[layer - 2u];
+#endif
+    return &s->layer_arp[layer];
+}
+
 static uint16_t *cs_sound(uint32_t part)
 {
+#ifdef CF_WEB_16
+    if (part > CF_PART_LAYER2 && CF_PART_IS_LAYER(part))
+        return &cs.snd_extra[part - CF_PART_LAYER2 - 1u];
+#endif
     switch (part) {
     case CF_PART_LAYER1: return &cs.snd_layer;
     case CF_PART_LAYER2: return &cs.snd_layer2;
@@ -112,6 +131,10 @@ static uint16_t *cs_sound(uint32_t part)
 }
 static uint8_t *cs_level(uint32_t part)
 {
+#ifdef CF_WEB_16
+    if (part > CF_PART_LAYER2 && CF_PART_IS_LAYER(part))
+        return &cs.level_extra[part - CF_PART_LAYER2 - 1u];
+#endif
     switch (part) {
     case CF_PART_BASS: return &cs.bass_level;
     case CF_PART_LAYER1: return &cs.level_layer;
@@ -164,9 +187,17 @@ static void cs_defaults(cf_set_t *s)
     s->snd_layer2 = 0xFFFFu;
     s->level_layer2 = 104;
     s->ch_layer2 = 3;
+#ifdef CF_WEB_16
+    for (uint32_t l = 0; l < CF_EXT_LAYERS; l++) {
+        s->snd_extra[l] = 0xFFFFu;
+        s->level_extra[l] = 104u;
+    }
+#else
+    s->ext_reserved = 0;
+#endif
     for (uint32_t l = 0; l < CF_NLAYERS; l++)
-        s->layer_arp[l] = s->arp;
-    s->layer_arp_own = s->ext_reserved = 0;
+        *cs_layer_arp(s, l) = s->arp;
+    s->layer_arp_own = 0;
 }
 
 /* --------------------------------------------------------- the UI's own --- */
