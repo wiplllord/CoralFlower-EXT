@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: 16-track emulator publication
+
+on:
+  push:
+    branches: [ext-original-16-tracks]
+
+permissions:
+  actions: write
+
+jobs:
+  request-pages-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request deployment from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
