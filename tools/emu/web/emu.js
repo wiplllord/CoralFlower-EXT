@@ -247,7 +247,7 @@
 
   // ------------------------------------------------------------------------- the flash (IndexedDB) ---
   const db = () => new Promise((ok, no) => {
-    const r = indexedDB.open("coralflower-fm1", 1);
+    const r = indexedDB.open("coralflower-fm1-ext", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("kv");
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
