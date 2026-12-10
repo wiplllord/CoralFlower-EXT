@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/site/firmware
-          if [ -f web/releases.json ]; then cp web/releases.json build/site/firmware/; else echo '{"releases": []}' > build/site/firmware/releases.json; fi
+          echo '{"releases": []}' > build/site/firmware/releases.json # EXT: emulator-only until our own firmware is released
           python3 -c 'import json; [print(r["version"], r["tag"], r["sha256"]) for r in json.load(open("build/site/firmware/releases.json"))["releases"]]' > build/list.txt
           : > build/site/firmware/SHA256SUMS
           while read -r v tag sha; do
