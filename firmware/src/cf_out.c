@@ -887,8 +887,8 @@ typedef struct {
     uint32_t sq_lane_t[SQ_NLANE];   /* .. each drum's last hit */
     uint8_t sq_rec, sq_next;     /* .. a take's track (0xFF none); the pattern coming in next (0xFF none) */
     uint32_t sq_cin;             /* .. count-in ticks left */
-    uint8_t sq_ckey, sq_lkey;    /* .. the chord, the layer sounding: its root key (0xFF), its buttons */
-    uint16_t sq_cbtns, sq_lbtns;
+    uint8_t sq_ckey, sq_lkey[CF_NLAYERS];    /* .. the chord, the layer sounding: its root key (0xFF), its buttons */
+    uint16_t sq_cbtns, sq_lbtns[CF_NLAYERS];
     uint8_t sq_dn, sq_dnote[6], sq_droot, sq_dsingle, sq_dser, sq_bn, sq_bass[2];   /* .. the CHORDS track's chord
                                   * for HOME (cf_seqp.c sqp.dn ..), the bass sounding */
     uint16_t sq_dmask;
@@ -945,8 +945,10 @@ static void cf_snapshot(void)
         cf_sn.sq_lane_t[i] = sqp.lane_t[i];
     cf_sn.sq_ckey = sqp.on && sqp.n ? sqp.ckey : 0xFFu;
     cf_sn.sq_cbtns = sqp.on && sqp.n ? sqp.cbtns : 0u;
-    cf_sn.sq_lkey = sqp.on && sqp.ln ? sqp.lkey : 0xFFu;
-    cf_sn.sq_lbtns = sqp.on && sqp.ln ? sqp.lbtns : 0u;
+    for (i = 0; i < CF_NLAYERS; i++) {
+        cf_sn.sq_lkey[i] = sqp.on && sqp.layer[i].n ? sqp.lkey[i] : 0xFFu;
+        cf_sn.sq_lbtns[i] = sqp.on && sqp.layer[i].n ? sqp.lbtns[i] : 0u;
+    }
     cf_sn.sq_dn = sqp.on ? sqp.dn : 0u;
     for (i = 0; i < 6u; i++)
         cf_sn.sq_dnote[i] = sqp.dnote[i];

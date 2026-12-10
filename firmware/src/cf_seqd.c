@@ -22,7 +22,12 @@
                                                   * rim shot, no crash was too few) */
 #define SQ_NEV 96u                               /* chord, bass and layer steps in a pattern */
 #define SQ_SONG 32u                              /* patterns in the song */
-enum { SQ_CHORDS, SQ_BASS, SQ_LAYER, SQ_DRUMS, SQ_NTRK };
+/* IDs 0..3 retain their CFQ5/6 meanings in events and mute/ARP masks. */
+enum { SQ_CHORDS, SQ_BASS, SQ_LAYER1, SQ_DRUMS, SQ_LAYER2, SQ_NTRK };
+static const uint8_t SQ_PART[SQ_NTRK] = {CF_PART_CHORD, CF_PART_BASS, CF_PART_LAYER1, CF_PART_DRUMS, CF_PART_LAYER2};
+static const uint8_t SQ_TRACK[CF_NPART] = {SQ_CHORDS, SQ_BASS, SQ_LAYER1, SQ_LAYER2, SQ_DRUMS};
+static int sq_layer(uint32_t tk) { return CF_PART_IS_LAYER(SQ_PART[tk]); }
+static int sq_can_arp(uint32_t tk) { return tk == SQ_CHORDS || sq_layer(tk); }
 
 /* time: 24 parts a beat (every count of steps a beat takes, 1 2 3 4 6 8, divides it), a bar the metronome's beats of
  * them (sq_beats: 2 .. 7; a bar's 96 parts were no grid for 5/4's and 7/4's 10 and 14 steps: CoralFlower, 2026-10-19).
@@ -88,21 +93,37 @@ typedef struct {
 } sq_song_t;
 #define SQ_MUTE_OWN 0x80u
 
-/* all of it in one block, as flash keeps it (cf_sequi.c: seven objects of it) */
-#define SQ_MAGIC 0x36514643u                     /* "CFQ6" (CFQ5: no drum levels, read in: sq_load; CFQ4: one first
-                                                  * bar for every track; CFQ3: one count of bars; CFQ2: 1/96 of a bar,
-                                                  * the drums at 1/48; CFQ1: positions in steps, a grid a bar) */
-#define SQ_MAGIC5 0x35514643u                    /* "CFQ5" */
-#define SQ_PAT5 2524u                            /* .. its pattern's size: this one's up to dlev */
-_Static_assert(sizeof(sq_pat_t) == 2536u && __builtin_offsetof(sq_pat_t, dlev) == SQ_PAT5,
-               "CFQ6's pattern layout, CFQ5's up to dlev (a change: a new magic)");
-_Static_assert(__builtin_offsetof(sq_pat_t, mute) + 1u == __builtin_offsetof(sq_pat_t, hit), "mute: the padding byte");
+/* CFQ5 and CFQ6 stored four track grids. Their event and drum layouts are unchanged. */
+#define SQ_MAGIC5 0x35514643u
+#define SQ_MAGIC6 0x36514643u
+#define SQ_MAGIC  0x37514643u
+#define SQ_LEGACY_TRACKS 4u
+typedef struct {
+    uint8_t bars, ts[SQ_LEGACY_TRACKS], tb[SQ_LEGACY_TRACKS], steps[SQ_LEGACY_TRACKS][SQ_BARS];
+    uint8_t nev, kit, follow, tonic, scale, dkit[SQ_NLANE], swing, arp, mute;
+    uint32_t hit[SQ_NLANE][SQ_BARS];
+    sq_ev_t ev[SQ_NEV];
+    uint8_t dlev[SQ_NLANE];
+} sq_pat6_t;
+#define SQ_PAT5 __builtin_offsetof(sq_pat6_t, dlev)
+#define SQ_PAT6 sizeof(sq_pat6_t)
+_Static_assert(SQ_PAT5 == 2524u && SQ_PAT6 == 2536u, "legacy pattern layouts");
 typedef struct {
     uint32_t magic, size, check;                 /* check: FNV-1a over what follows */
     sq_song_t song;
     sq_pat_t pat[SQ_NPAT];
 } sq_store_t;
-_Static_assert(sizeof(sq_store_t) == 25408u, "ten-pattern store RAM and NOR budget");
+#define SQ_PAT_OFFSET __builtin_offsetof(sq_store_t, pat)
+#define SQ_STORE5_SIZE (SQ_PAT_OFFSET + SQ_OLD_NPAT * SQ_PAT5)
+#define SQ_STORE6_OLD_SIZE (SQ_PAT_OFFSET + SQ_OLD_NPAT * SQ_PAT6)
+#define SQ_STORE6_SIZE (SQ_PAT_OFFSET + SQ_NPAT * SQ_PAT6)
+static int sq_store_layout(uint32_t magic, uint32_t size)
+{
+    return (magic == SQ_MAGIC && size == sizeof(sq_store_t)) ||
+           (magic == SQ_MAGIC6 && (size == SQ_STORE6_SIZE || size == SQ_STORE6_OLD_SIZE)) ||
+           (magic == SQ_MAGIC5 && size == SQ_STORE5_SIZE);
+}
+_Static_assert(SQ_PAT_OFFSET == 48u && sizeof(sq_store_t) == 25528u, "CFQ7 pattern store layout");
 static sq_store_t sq_st;                         /* (RAM, not the pool: the pool is the engines', 2026-10-18) */
 
 /* the drum kits (KIT, PRESETS on DRUMS): the DRUM engine's eight knobs set together (eng_drum.c: KIT, TUNE, TONE,
@@ -200,7 +221,8 @@ static void sq_fresh(sq_pat_t *p, uint32_t beats)
     for (l = 0; l < SQ_NLANE; l++)
         p->dkit[l] = SQ_KIT_ORDER[0];
     for (b = 0; b < SQ_BARS; b++) {
-        p->steps[SQ_CHORDS][b] = p->steps[SQ_BASS][b] = p->steps[SQ_LAYER][b] = SQ_KDEF;
+        for (l = 0; l < SQ_NTRK; l++)
+            p->steps[l][b] = SQ_KDEF;
         p->steps[SQ_DRUMS][b] = 4;                   /* (not read: sq_dsteps) */
         for (l = 0; l < SQ_NLANE; l++)
             p->hit[l][b] = 0;

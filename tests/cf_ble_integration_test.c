@@ -32,13 +32,13 @@ int main(int argc, char **argv)
         assert(cr_mnote[0][64] & CR_MPED);
         sqp.on = 1; sqp.n = 1; sqp.note[0] = 64;
         trk_note_on(&trk[2], 72, 100);
-        track_t layer = trk[2], drums = trk[3];
+        track_t layer = trk[2], drums = trk[CF_PART_DRUMS];
         assert(midi_enqueue_at(9u | (0x90u | ch) << 8 | 66u << 16 | 100u << 24, 3, fm1_ms - 8u));
         assert(midi_enqueue(9u | (0x90u | ch) << 8 | 67u << 16 | 100u << 24, 1));
         ble_disconnect();
         assert(!cr_mnote[0][64] && !cr_mnote[0][66] && cr_mnote[0][67]);
         assert(held_voice(0, 64) && !cr_mchan(0)->pedal && !cr_mchan(0)->bend);
-        assert(!memcmp(&layer, &trk[2], sizeof layer) && !memcmp(&drums, &trk[3], sizeof drums));
+        assert(!memcmp(&layer, &trk[2], sizeof layer) && !memcmp(&drums, &trk[CF_PART_DRUMS], sizeof drums));
         input(0xb0u | ch, 64, 127, 3); input(0xb0u | ch, 64, 127, 1);
         input(0xe0u | ch, 127, 127, 3); input(0xe0u | ch, 0, 70, 2);
         ble_disconnect(); assert(cr_mchan(0)->pedal && cr_mchan(0)->bend == 768);

@@ -36,16 +36,16 @@
 #define FELUCCA_SAMPLE 0
 #define FELUCCA_GRAIN 0
 #define FELUCCA_DRUM 1             /* the sequencer's DRUMS (part 3: eng_drum.c keeps its own state) */
-#define DRUM_PART0 3u              /* eng_drum.c: the kit's state for part 3 alone */
+#include "cf_parts.h"
+#define NPART CF_NPART
+#define DRUM_PART0 CF_PART_DRUMS
 #define DRUM_NPART 1u
 #define DRUM_LANE_KNOBS 1         /* eng_drum.c: each drum its own kit (the sequencer mixes kits) */
-#define ENG_STATE_NPART 3u         /* engines.c: the chord, the bass and the sequencer's LAYER (part 2, a sound of its
-                                    * own) have an engine's state; the drums need none */
-#define VA_NPART 3u                /* eng_va.c: .. and a VA patch */
-#define MIX_NPART 4u               /* fx.c: all four parts sound */
+#define ENG_STATE_NPART CF_SYNTH_PARTS
+#define VA_NPART CF_SYNTH_PARTS
+#define MIX_NPART NPART
 #define CF_NTAIL 1u                /* core.h: the tail, trk[NTRK] (cf_sound.c cf_tail_take): an outgoing sound rings out */
-#define TRK_GLIDE(t) ((t) == &trk[2] ? (t)->p[P_GLIDE] : 0)   /* voice.c: only the LAYER's sound glides itself; the
-                                    * chords glide by their player (cf_play.c), the bass with them */
+#define TRK_GLIDE(t) (CF_PART_IS_LAYER((t) - trk) ? (t)->p[P_GLIDE] : 0)
 #define CF_VLOAD 1                 /* voice.c: a sound sounds as many voices as the core has time for, by the
                                     * measured load (the owner: "пока хватает производительности — не ограничивать") */
 #define VL_NOW() fm1_ticks()

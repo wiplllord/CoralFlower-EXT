@@ -18,7 +18,6 @@
  * (cf_sequi.c sq_rec_poll: one writer of the patterns, the UI). */
 
 #define SQ_PPQN 96u
-#define CF_PART_DRUM 3u
 /* each lane's General MIDI note (the DRUM engine's map, eng_drum.c DRUM_GM; MIDI out on the drums' channel): kick,
  * snare, clap, closed hat, open hat, low / mid / high tom (43, 47, 50: the tom 4 below, 3 and 8 above its design),
  * rim, bell, crash. The toms share the engine's tom voice, the crash and the bell its bell voice (a hit cuts the
@@ -34,16 +33,17 @@ static struct {
     uint32_t t, acc;             /* ticks into the bar; the clock's samples x bpm */
     uint8_t nu;                  /* the next place in the bar (1/24 of a beat) whose steps have not sounded yet */
     uint8_t nh;                  /* .. the drums' next step */
-    uint8_t n, note[6], nb, bass[2], ln, lnote[6];   /* what sounds: the chord, the bass, the layer */
-    uint32_t left[3];            /* .. the ticks it still lasts (it may run on over a bar line) */
+    uint8_t n, note[6], nb, bass[2];   /* the chord and bass sounding */
+    struct { uint8_t n, note[6]; } layer[CF_NLAYERS];
+    uint32_t left[CF_SYNTH_PARTS];            /* .. the ticks it still lasts (it may run on over a bar line) */
     uint8_t lit[SQ_NTRK];        /* where in the bar (1/24 of a beat) each track sounded last (the screens' pollen),
                                   * 0xFF none */
     uint32_t lit_t[SQ_NTRK];     /* .. when (cf_now_ms) */
     uint32_t lane_t[SQ_NLANE];   /* each drum's last hit (cf_now_ms): its key's flash */
     uint16_t doff;               /* the drums whose MIDI note goes off at the next tick */
     cf_chord_t cm;               /* a pattern that follows the key: its steps' keys pressed again here (sq_resolve) */
-    uint8_t ckey, lkey;          /* the chord, the layer sounding: its root key, 0xFF (the keys' lights) */
-    uint16_t cbtns, lbtns;       /* .. its chord buttons */
+    uint8_t ckey, lkey[CF_NLAYERS];          /* the chord, the layer sounding: its root key, 0xFF (the keys' lights) */
+    uint16_t cbtns, lbtns[CF_NLAYERS];       /* .. its chord buttons */
     uint8_t dn, dnote[6], droot, dsingle, dser;   /* the CHORDS track's chord sounding, its arpeggio's too, for HOME's
                                   * flower and name (0.5, the owner: "то, что играется в секвенсоре я бы хотел, чтобы
                                   * на главной отображалось на цветочке"): notes, root, single notes, + 1 a chord */
@@ -76,7 +76,7 @@ typedef struct {
     uint16_t mask, btns;
     uint32_t t, dur;
 } sqr_ev_t;
-static sqr_ev_t sqp_rq[SQR_N];
+static sqr_ev_t sqp_rq[SQR_N] __attribute__((section(".pool")));
 static volatile uint32_t sqp_rw;                 /* (the UI's read index: cf_sequi.c squ.rr) */
 /* REC went down: the last chord begun since is the take's, on its first step, though the take begins later (on REC's
  * release, after a count-in, at a rhythm's bar line), and though it was let go before. A chord held from before stays
@@ -104,8 +104,8 @@ static int sqp_holds(uint32_t part, uint32_t note)
     uint32_t i;
     if (!sqp.on)
         return 0;
-    if (part == 0u || part == 2u) {              /* (a track's arpeggiator: the notes it sounds) */
-        const cfa_t *a = &cfa_sq[part == 2u];
+    if (part == CF_PART_CHORD || CF_PART_IS_LAYER(part)) {              /* (a track's arpeggiator: the notes it sounds) */
+        const cfa_t *a = &cfa_sq[cfa_seq_slot(part)];
         if (a->on && a->n) {
             if (a->cur == note)
                 return 1;
@@ -120,9 +120,10 @@ static int sqp_holds(uint32_t part, uint32_t note)
                 return 1;
         return 0;
     }
-    if (part == 2u) {
-        for (i = 0; i < sqp.ln; i++)
-            if (sqp.lnote[i] == note)
+    if (CF_PART_IS_LAYER(part)) {
+        uint32_t l = part - CF_PART_LAYER1;
+        for (i = 0; i < sqp.layer[l].n; i++)
+            if (sqp.layer[l].note[i] == note)
                 return 1;
         return 0;
     }
@@ -152,14 +153,14 @@ static void sqp_chord_off(void)
     for (i = 0; i < n; i++)
         sqp_off(0, sqp.note[i]);
 }
-static void sqp_layer_off(void)
+static void sqp_layer_off(uint32_t part)
 {
-    uint32_t i, n = sqp.ln;
-    sqp.ln = 0;
-    sqp.lkey = 0xFF;
-    sqp.lbtns = 0;
-    for (i = 0; i < n; i++)
-        sqp_off(2, sqp.lnote[i]);
+    uint32_t l = part - CF_PART_LAYER1, n = sqp.layer[l].n;
+    sqp.layer[l].n = 0;
+    sqp.lkey[l] = 0xFF;
+    sqp.lbtns[l] = 0;
+    for (uint32_t i = 0; i < n; i++)
+        sqp_off(part, sqp.layer[l].note[i]);
 }
 static void sqp_bass_off(void)
 {
@@ -295,11 +296,11 @@ static void sqp_lane_kit(uint32_t l, uint32_t k, uint32_t lvl)   /* lvl: its lev
  * arpeggiator of its own, cf_arp.c's, with the ARP page's settings (the strum too), on the beat; the chord stays the
  * step's, so ARP off plays it whole again. While the keys sound on its part they take over (two arpeggios of one chord
  * ran over each other in a take) */
-static int sqp_arp_trk(const sq_pat_t *p, uint32_t tk) { return (tk == SQ_CHORDS || tk == SQ_LAYER) && (p->arp >> tk) & 1u; }
+static int sqp_arp_trk(const sq_pat_t *p, uint32_t tk) { return sq_can_arp(tk) && ((p->arp >> tk) & 1u); }
 static void sqp_arp_on(uint32_t tk, const sq_ev_t *e)
 {
     cf_chord_out_t o = {0};
-    uint32_t j, part = tk == SQ_LAYER ? 2u : 0u;
+    uint32_t j, part = SQ_PART[tk];
     if (cfp_cp == part && (cfp.n || cfa_k.n))
         return;
     o.sounding = 1;
@@ -307,7 +308,7 @@ static void sqp_arp_on(uint32_t tk, const sq_ev_t *e)
     for (j = 0; j < o.n; j++)
         o.note[j] = e->note[j];
     o.root_pc = e->root;
-    cfa_at = &cfa_sq[tk == SQ_LAYER];
+    cfa_at = &cfa_sq[cfa_seq_slot(SQ_PART[tk])];
     cfa.on = 1;
     cfa_chord(&o, o.n);
     cfa_at = &cfa_k;
@@ -317,7 +318,7 @@ static void sqp_arp_off(uint32_t tk)
 {
     if (!((sqp.aon >> tk) & 1u))
         return;
-    cfa_at = &cfa_sq[tk == SQ_LAYER];
+    cfa_at = &cfa_sq[cfa_seq_slot(SQ_PART[tk])];
     cfa_stop();
     cfa_at = &cfa_k;
     sqp.aon &= (uint8_t)~(1u << tk);
@@ -325,11 +326,56 @@ static void sqp_arp_off(uint32_t tk)
 static void sqp_arp_tick(uint32_t n)             /* every audio block (cf_out.c): their steps, their strums */
 {
     uint32_t i;
-    for (i = 0; i < 2u; i++) {
+    for (i = 0; i < NELEM(cfa_sq); i++) {
         cfa_at = &cfa_sq[i];
         cfa_tick(n);
     }
     cfa_at = &cfa_k;
+}
+
+static void sqp_layer_on(const sq_pat_t *p, uint32_t tk, const sq_ev_t *e, uint32_t left)
+{
+    uint32_t part = SQ_PART[tk], l = part - CF_PART_LAYER1, j;
+    uint32_t n = e->n < NELEM(e->note) ? e->n : NELEM(e->note);
+    uint8_t old[6], no = 0;
+    if (sqp_arp_trk(p, tk)) {
+        sqp_layer_off(part);
+        sqp_arp_on(tk, e);
+    } else {
+        sqp_arp_off(tk);
+        if (trk[part].p[P_VOICE] == V_LEGATO) {
+            /* Strike the new note before letting go of the old one, so it can glide. */
+            no = sqp.layer[l].n;
+            memcpy(old, sqp.layer[l].note, no);
+            sqp.layer[l].n = 0;
+        } else {
+            sqp_layer_off(part);
+        }
+        for (j = 0; j < n; j++) {
+            sqp.layer[l].note[j] = e->note[j];
+            if (!cfp_holds(part, e->note[j]))
+                cfp_on(part, e->note[j], cfp_cfg.vel);
+        }
+        sqp.layer[l].n = (uint8_t)n;
+        for (j = 0; j < no; j++) {
+            uint32_t k;
+            for (k = 0; k < n && e->note[k] != old[j]; k++)
+                ;
+            if (k == n)
+                sqp_off(part, old[j]);
+        }
+    }
+    sqp.left[part] = left;
+    sqp.lkey[l] = e->rootkey;
+    sqp.lbtns[l] = e->btns;
+}
+
+static void sqp_layers_off(void)
+{
+    for (uint32_t part = CF_PART_LAYER1; part < CF_SYNTH_PARTS; part++) {
+        sqp_layer_off(part);
+        sqp_arp_off(SQ_TRACK[part]);
+    }
 }
 
 /* the tick in the bar where the drums' step i sounds: every second one late by the pattern's SWING (up to half a
@@ -356,8 +402,8 @@ static void sqp_fire_now(const sq_pat_t *p, uint32_t tk, uint32_t u)
                     continue;
                 }
                 sqp_lane_kit(l, p->dkit[l], p->dlev[l]);   /* (its kit, its level) */
-                trk_note_on(&trk[CF_PART_DRUM], SQ_LANE_NOTE[l], 100);
-                cfp_midi(0x90u, cfp_ch(CF_PART_DRUM), SQ_LANE_NOTE[l], 100);
+                trk_note_on(&trk[CF_PART_DRUMS], SQ_LANE_NOTE[l], 100);
+                cfp_midi(0x90u, cfp_ch(CF_PART_DRUMS), SQ_LANE_NOTE[l], 100);
                 sqp.doff |= (uint16_t)(1u << l);
                 sqp.lane_t[l] = cf_now_ms;
                 any = 1;
@@ -385,7 +431,7 @@ static void sqp_fire_now(const sq_pat_t *p, uint32_t tk, uint32_t u)
         off = e->len * sqp_bar_ticks() / SQ_U;   /* (how long: it may run on into the bars after) */
 #ifdef CF_TRACE
         fprintf(stderr, "%6u seq %c bar %u (its %u) %s at %u/24 len %u: %u notes, first %u\n", (unsigned)cf_now_ms,
-                'A' + sqp.pat, sqp.bar + 1u, (unsigned)b + 1u, tk == SQ_LAYER ? "layer" : tk ? "bass" : "chord",
+                'A' + sqp.pat, sqp.bar + 1u, (unsigned)b + 1u, sq_layer(tk) ? (tk == SQ_LAYER1 ? "layer 1" : "layer 2") : tk ? "bass" : "chord",
                 (unsigned)u, e->len, e->n, e->note[0]);
 #endif
         sqp.lit[tk] = (uint8_t)u;
@@ -394,47 +440,8 @@ static void sqp_fire_now(const sq_pat_t *p, uint32_t tk, uint32_t u)
             sqp_bass_on(e->note, 1, off, 0);   /* (its own notes: no Glide of the chords') */
             return;
         }
-        if (tk == SQ_LAYER && sqp_arp_trk(p, SQ_LAYER)) {   /* (ARP on the track: its arpeggiator plays it) */
-            sqp_layer_off();
-            sqp_arp_on(SQ_LAYER, e);
-            sqp.left[2] = off;
-            sqp.lkey = e->rootkey;
-            sqp.lbtns = e->btns;
-            return;
-        }
-        if (tk == SQ_LAYER) {                    /* (its own part, no bass) */
-            if (trk[2].p[P_VOICE] == V_LEGATO) {
-                /* a legato sound: the new note first, then the old one let go, so its own glide slides between
-                 * them (cf_edit.c's Glide page: a melody that slides in the sequencer too). MONO strikes every note
-                 * and slides anyway (voice.c); first it held a repeated note as one */
-                uint8_t old[6], no = sqp.ln, k;
-                for (j = 0; j < no; j++)
-                    old[j] = sqp.lnote[j];
-                sqp.ln = 0;
-                for (j = 0; j < e->n; j++) {
-                    sqp.lnote[j] = e->note[j];
-                    if (!cfp_holds(2, e->note[j]))
-                        cfp_on(2, e->note[j], cfp_cfg.vel);
-                }
-                sqp.ln = e->n;
-                for (j = 0; j < no; j++) {
-                    for (k = 0; k < e->n && e->note[k] != old[j]; k++)
-                        ;
-                    if (k == e->n)
-                        sqp_off(2, old[j]);
-                }
-            } else {
-                sqp_layer_off();
-                for (j = 0; j < e->n; j++) {
-                    sqp.lnote[j] = e->note[j];
-                    if (!cfp_holds(2, e->note[j]))
-                        cfp_on(2, e->note[j], cfp_cfg.vel);
-                }
-            }
-            sqp.ln = e->n;
-            sqp.left[2] = off;
-            sqp.lkey = e->rootkey;
-            sqp.lbtns = e->btns;
+        if (sq_layer(tk)) {
+            sqp_layer_on(p, tk, e, off);
             return;
         }
         gt = sqp_arp_trk(p, SQ_CHORDS) ? 0u : sqp_glide_ticks();
@@ -479,7 +486,7 @@ static void sqp_fire(const sq_pat_t *p, uint32_t tk, uint32_t u)   /* (timed: vo
 #if CF_VLOAD
     uint32_t t0_ = VL_NOW();
     sqp_fire_now(p, tk, u);
-    vl_seg_ticks[VLS_F0 + (tk < 4u ? tk : 3u)] += VL_NOW() - t0_;
+    vl_seg_ticks[tk == SQ_LAYER2 ? VLS_F4 : VLS_F0 + tk] += VL_NOW() - t0_;
 #else
     sqp_fire_now(p, tk, u);
 #endif
@@ -500,28 +507,22 @@ static void sqp_now(void)
         sqp_bass_off();
     if (!sqp.left[0])
         sqp_arp_off(SQ_CHORDS);                  /* (its chord over: the arpeggio ends with it) */
-    if (!sqp.left[2])
-        sqp_arp_off(SQ_LAYER);
-    if (sqp.ln && !sqp.left[2] && trk[2].p[P_VOICE] != V_LEGATO)
-        sqp_layer_off();                         /* (a legato LAYER: at the end of this tick, after what begins in
-                                                  * it, so a note that meets the next slides into it) */
-    {   /* a track muted while it sounds: it goes now */
-        uint32_t mu = p->mute;                   /* (the pattern playing's: another pattern's come in with it) */
-        if ((mu >> SQ_CHORDS) & 1u && sqp.n)
-            sqp_chord_off();
-        if ((mu >> SQ_CHORDS) & 1u)
-            sqp_arp_off(SQ_CHORDS);
-        if ((mu >> SQ_LAYER) & 1u)
-            sqp_arp_off(SQ_LAYER);
-        if (((mu >> SQ_BASS) & 1u || (((mu >> SQ_CHORDS) & 1u || !cfp_cfg.bass_on) && !sq_own(p, SQ_BASS))) &&
-            sqp.nb)
-            sqp_bass_off();                      /* (BASS Off while the chords' own bass sounds: it goes too) */
-        if ((mu >> SQ_LAYER) & 1u && sqp.ln)
-            sqp_layer_off();
+    for (uint32_t part = CF_PART_LAYER1; part < CF_SYNTH_PARTS; part++) {
+        uint32_t muted = (p->mute >> SQ_TRACK[part]) & 1u;
+        if (muted || !sqp.left[part])
+            sqp_arp_off(SQ_TRACK[part]);
+        /* Legato notes can meet the next note in this tick. */
+        if (muted || (!sqp.left[part] && (sq_empty(p) || trk[part].p[P_VOICE] != V_LEGATO)))
+            sqp_layer_off(part);
     }
+    if ((p->mute >> SQ_CHORDS) & 1u) {
+        sqp_chord_off();
+        sqp_arp_off(SQ_CHORDS);
+    }
+    if (sqp.nb && (((p->mute >> SQ_BASS) & 1u) ||
+        ((((p->mute >> SQ_CHORDS) & 1u) || !cfp_cfg.bass_on) && !sq_own(p, SQ_BASS))))
+        sqp_bass_off();
     if (sq_empty(p)) {
-        if (sqp.ln && !sqp.left[2])
-            sqp_layer_off();
         if (sqp.n && !sqp.left[0])
             sqp_chord_off();
         if (sqp.nb && !sqp.left[1])
@@ -529,9 +530,11 @@ static void sqp_now(void)
         return;
     }
     while (sqp.nu < SQ_U && sqp.t >= sqp.nu * sqp_bar_ticks() / SQ_U) {
-        for (tk = 0; tk < SQ_DRUMS; tk++)
-            if (!((p->mute >> tk) & 1u))         /* (muted: its steps pass by) */
+        for (uint32_t part = 0; part < CF_SYNTH_PARTS; part++) {
+            tk = SQ_TRACK[part];
+            if (!((p->mute >> tk) & 1u))
                 sqp_fire(p, tk, sqp.nu);
+        }
         sqp.nu++;
     }
     while (sqp.nh < sq_dsteps() && sqp.t >= sqp_drum_tick(p, sqp.nh)) {   /* (the drums, swung) */
@@ -539,8 +542,9 @@ static void sqp_now(void)
             sqp_fire(p, SQ_DRUMS, sqp.nh);
         sqp.nh++;
     }
-    if (sqp.ln && !sqp.left[2])                  /* (a mono or legato LAYER whose note ended and none began) */
-        sqp_layer_off();
+    for (uint32_t part = CF_PART_LAYER1; part < CF_SYNTH_PARTS; part++)
+        if (!sqp.left[part] && sqp.layer[part - CF_PART_LAYER1].n)
+            sqp_layer_off(part);
     if (sqp.n && !sqp.left[0])                   /* (the Glide: a chord that ended and none began) */
         sqp_chord_off();
     if (sqp.nb && !sqp.left[1])
@@ -607,7 +611,7 @@ static void sqp_drum_offs(void)                  /* the drums' MIDI notes of the
     uint32_t l;
     for (l = 0; l < SQ_NLANE && sqp.doff; l++)
         if ((sqp.doff >> l) & 1u) {
-            cfp_midi(0x80u, cfp_ch(CF_PART_DRUM), SQ_LANE_NOTE[l], 0);
+            cfp_midi(0x80u, cfp_ch(CF_PART_DRUMS), SQ_LANE_NOTE[l], 0);
             sqp.doff &= (uint16_t)~(1u << l);
         }
 }
@@ -729,7 +733,7 @@ static void sqp_tick1(void)
     if (sqp.ropen)
         sqp.rheld++;
     sqp_drum_offs();
-    for (i = 0; i < 3u; i++)                     /* (what sounds: a tick less to last) */
+    for (i = 0; i < CF_SYNTH_PARTS; i++)        /* (what sounds: a tick less to last) */
         if (sqp.left[i])
             sqp.left[i]--;
     if (sqp.cin) {                               /* the count-in: the click alone, then the pattern from its top */
@@ -752,9 +756,8 @@ static void sqp_stop(void)
     cfx_in.resume = 1;
     sqp_chord_off();
     sqp_bass_off();
-    sqp_layer_off();
+    sqp_layers_off();
     sqp_arp_off(SQ_CHORDS);
-    sqp_arp_off(SQ_LAYER);
     sqp_drum_offs();
     sqp.on = 0;
     sqp.click = 0;
@@ -801,8 +804,11 @@ static void sqp_setup(uint32_t pat, uint32_t slot)
     sqp.nu = sqp.nh = 0;
     for (i = 0; i < SQ_NTRK; i++)
         sqp.lit[i] = 0xFFu;
-    sqp.ckey = sqp.lkey = 0xFF;
-    sqp.cbtns = sqp.lbtns = 0;
+    sqp.ckey = 0xFF;
+    sqp.cbtns = 0;
+    memset(sqp.lkey, 0xFF, sizeof sqp.lkey);
+    memset(sqp.lbtns, 0, sizeof sqp.lbtns);
+    memset(sqp.left, 0, sizeof sqp.left);
     sqp.dn = 0;
     sqp.on = 1;
 }
@@ -915,8 +921,8 @@ static void sqp_audition(uint32_t lane, uint32_t kit)   /* kit: the drum's, its 
             sqp.dskp[l] = sqp.pat;
         }
         sqp_rpush(&e);
-        cfp_midi(0x90u, cfp_ch(CF_PART_DRUM), SQ_LANE_NOTE[lane % SQ_NLANE], 100);
+        cfp_midi(0x90u, cfp_ch(CF_PART_DRUMS), SQ_LANE_NOTE[lane % SQ_NLANE], 100);
         sqp.doff |= (uint16_t)(1u << (lane % SQ_NLANE));
     }
-    trk_note_on(&trk[CF_PART_DRUM], SQ_LANE_NOTE[lane % SQ_NLANE], 100);
+    trk_note_on(&trk[CF_PART_DRUMS], SQ_LANE_NOTE[lane % SQ_NLANE], 100);
 }

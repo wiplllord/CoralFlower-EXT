@@ -42,7 +42,7 @@ before you install anything.
   Each note of the chord adds a part: a bloom, a bud, a cluster of berries. The plant's structure follows
   [PlantStudio](https://github.com/pdfernhout/PlantStudio), a program that models real plants.
 - **USB audio.** Record the FM-1’s stereo mix at 44.1 or 48 kHz over the same USB connection you use for MIDI.
-- **MIDI over USB.** The chords, the bass and the sequencer's Layer and Drums go out on four channels you set. The
+- **MIDI over USB.** CHORDS, BASS, LAYER 1, LAYER 2 and DRUMS use five configurable channels. The
   FM-1 follows an external MIDI clock or sends its own. With CLOCK set to In, the FM-1 follows MIDI Start, Stop and Continue.
 
 <table>
@@ -70,6 +70,12 @@ before you install anything.
 If the FM-1 runs CoralFlower, ChoralRoot or Felucca, the installer saves your sounds to a file first. The official firmware's sounds can't be backed up. To return to the stock firmware, download FM-1
 V15 from [m-vave.com](https://www.m-vave.com) and install it from the same CoralFlower page. Installing firmware is at
 your own risk.
+
+## CoralFlower EXT sequencer
+
+Use **ALGORITHM** to select a track. The two layers have their own notes and chords, instrument, volume and pattern mute. In a layer editor, **ARP** toggles its arpeggiator. Hold **EDIT** and press **ARP** to configure that layer. Unedited layer arpeggiators follow the global ARP settings.
+
+Patterns **A–J** and **SONG** remain available. Existing CFQ5 and CFQ6 saves open with the original LAYER on LAYER 1 and LAYER 2 empty. The MIDI output channel for LAYER 2 is on **GLO → Channels 2**, defaulting to channel 4. Each pattern retains a shared capacity of 96 melodic events across CHORDS, BASS and the two layers.
 
 ## Build it yourself
 

@@ -244,7 +244,7 @@ static void sq_bar_notes(const sq_pat_t *p, uint32_t trk, int rb, int on)
             }
             sq_runner(x0, end >= b1 ? SQG_X1 + 2 : sq_u_x(end - b0) - 1, y + SQG_GND, cx, n, k, s1 <= b1);
         }
-        sq_flower(x0, y, w0, trk == SQ_LAYER ? 3 : trk == SQ_BASS, k, 0);
+        sq_flower(x0, y, w0, sq_layer(trk) ? 3 : trk == SQ_BASS, k, 0);
     }
     sq_dim = 0;
 }
@@ -453,7 +453,7 @@ static void sq_track_icon(int x, int y, uint32_t trk, sq_ink_t k)
     static const char *const STAR[11] = {"...a.......", "..aba......", ".abeba.....", "..aba......", "...a.......",
                                          "...h..a....", "...h.aba...", "...hh.a....", "....hgh....", "....h......",
                                          "....i......"};
-    sq_sprite(x, y, trk == SQ_DRUMS ? DAISIES : trk == SQ_BASS ? BUD : trk == SQ_LAYER ? STAR : FLOWER, 11, 11, k);
+    sq_sprite(x, y, trk == SQ_DRUMS ? DAISIES : trk == SQ_BASS ? BUD : sq_layer(trk) ? STAR : FLOWER, 11, 11, k);
 }
 
 /* a track's bars in small: a dash for a step (its root's colour), a dot for a drum hit. Its own bars only, as wide as
@@ -529,9 +529,9 @@ static void sq_pat_row(int y0)                   /* the patterns' letters and SO
     }
 }
 
-#define SQT_Y (VIEW_Y - 4)
-#define SQT_H 18
-#define SQT_PITCH 19
+#define SQT_Y (HEAD_LINE + 14)
+#define SQT_H 14
+#define SQT_PITCH 15
 #define SQT_W 104                                /* a track's strip; the picked track's row ends in its EDIT chip */
 /* The play pointers by the player's own clock (GPT's 0.7.2-rc25): the frame's snapshot (cf_sn) is a draw behind */
 static int sq_cursor_x(const sq_pat_t *p, unsigned track, unsigned bar, unsigned tick, unsigned ticks)
@@ -576,21 +576,21 @@ static void draw_sq_tracks(void)
             play_ticks = ticks;
         }
     }
-    for (r = 0; r < SQ_NTRK; r++) {             /* four rows, 18 px, 1 apart (0.7: room for the caption under
-                                                  * them); a muted track's dark */
-        int y = SQT_Y + (int)r * SQT_PITCH, sel = r == squ.trk, mute = (p->mute >> r) & 1u, ym = y + 9;
+    for (uint32_t row = 0; row < SQ_NTRK; row++) {
+        r = SQ_TRACK[row];
+        int y = SQT_Y + (int)row * SQT_PITCH, sel = r == squ.trk, mute = (p->mute >> r) & 1u, ym = y + SQT_H / 2;
         int has = !sq_empty(p) && (r == SQ_DRUMS ? sq_drums(p) : r == SQ_BASS ? sq_own(p, SQ_BASS) :
                                    sq_count(p, r) > 0);   /* (Bass: by its window, as the playback follows the chords
                                                   * when it has nothing there: 0.7) */
-        sq_ink_t k = r == SQ_DRUMS ? sq_lane_ink(0) : sq_root_ink(r == SQ_BASS ? 7u : r == SQ_LAYER ? 4u : 0u);
-        fb_rbox(6, y, 228, 18, 3, sel ? cf_panel(2) : FL_BG1);
+        sq_ink_t k = r == SQ_DRUMS ? sq_lane_ink(0) : sq_root_ink(r == SQ_BASS ? 7u : r == SQ_LAYER1 ? 4u : r == SQ_LAYER2 ? 9u : 0u);
+        fb_rbox(6, y, 228, SQT_H, 3, sel ? cf_panel(2) : FL_BG1);
         if (sel && squ.sel_down && !squ.cpy && sq_track_has(p, r)) {   /* SEL held: the row fills as the seconds go
                                                   * (then it clears) */
             uint32_t t = cu.now - squ.sel_down;
-            fb_rect(7, y + 1, (int)(t >= SQ_CLEAR_MS ? 226u : t * 226u / SQ_CLEAR_MS), 16, FL_C(FL_R_FIRE, 3));
+            fb_rect(7, y + 1, (int)(t >= SQ_CLEAR_MS ? 226u : t * 226u / SQ_CLEAR_MS), SQT_H - 2, FL_C(FL_R_FIRE, 3));
         }
         if (sel)
-            fb_rframe(6, y, 228, 18, squ.sel_down && !squ.cpy && sq_track_has(p, r) ? FL_C(FL_R_FIRE, 1) : C_ACC(1));
+            fb_rframe(6, y, 228, SQT_H, squ.sel_down && !squ.cpy && sq_track_has(p, r) ? FL_C(FL_R_FIRE, 1) : C_ACC(1));
         sq_track_icon(13, ym - 5, r, k);
         fb_text(&CF_FONT_UI, 30, ym - 6, SQ_TRK_NAME[r], mute ? FL_INK3 : sel ? FL_INK : FL_INK2, 1);
         if (sel)                                 /* (what opens it, on the row itself: the top bar has no room) */
@@ -610,7 +610,7 @@ static void draw_sq_tracks(void)
     }
     /* what the lower knob does here: the top bar has room for one hint (0.7, the owner's pick: a caption at the
      * bottom, where the song's sits) */
-    draw_chip_text_c(VIEW_Y - 1 + 3 * 24 + 2, "[ALGO] track  [EDIT] open it", FL_INK2);
+    draw_chip_text_c(SQT_Y + SQ_NTRK * SQT_PITCH + 2, "[ALGO] track  [EDIT] open it", FL_INK2);
     if (squ.sel_down && !squ.cpy && squ.pat < SQ_NPAT && sq_track_has(p, squ.trk)) {
         /* SEL held on a track: what will happen, the seconds left to it, how to keep it (the owner, 2026-10-19: three
          * seconds, a countdown, "чтобы пользователь понимал что произойдёт") */
@@ -802,6 +802,10 @@ static void draw_sq_help(void)
                                      "[ARP] arpeggio", "hold [EDIT], turn [SELECT]: move",
                                      "hold [OCT+], turn [SELECT]:", "   copy the bar there",
                                      "hold [REC]: undo last change", "[SAVE] back  [GLO] close", 0};
+    static const char *const LA[] = {"[SELECT] move the frame", "keys: write in the frame", "[SEL] clear  hold [SEL]: all",
+                                     "[ARP] toggle  [EDIT]+[ARP] setup", "hold [EDIT], turn [SELECT]: move",
+                                     "hold [OCT+], turn [SELECT]: copy bar",
+                                     "hold [REC]: undo last change", "[SAVE] back  [GLO] close", 0};
     static const char *const BA[] = {"[SELECT] move the frame", "keys: write in the frame", "[SEL] clear  hold [SEL]: all",
                                      "hold [EDIT], turn [SELECT]: move",
                                      "hold [OCT+], turn [SELECT]:", "   copy the bar there",
@@ -816,7 +820,7 @@ static void draw_sq_help(void)
                                      "REC on: upper keys are pads", "hold [REC]: undo last change",
                                      "[SAVE] back  [GLO] close", 0};
     const char *const *l = cu.scr == SCR_SQ ? (squ.pat == SQ_SONGPG ? SO : TR) : squ.trk == SQ_DRUMS ? DR :
-                           squ.trk == SQ_BASS ? BA : NO;
+                           squ.trk == SQ_BASS ? BA : sq_layer(squ.trk) ? LA : NO;
     int n = 0, i;
     while (l[n])
         n++;

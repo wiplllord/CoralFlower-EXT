@@ -204,8 +204,8 @@ static void recovery(void) {
 static void arpeggio(void) {
     setup();
     sq_st.pat[0].ev[0].len=96;
-    sq_st.pat[0].ev[1]=sq_st.pat[0].ev[0]; sq_st.pat[0].ev[1].trk=SQ_LAYER;
-    sq_st.pat[0].nev=2; sq_st.pat[0].arp=(1u<<SQ_CHORDS)|(1u<<SQ_LAYER);
+    sq_st.pat[0].ev[1]=sq_st.pat[0].ev[0]; sq_st.pat[0].ev[1].trk=SQ_LAYER1;
+    sq_st.pat[0].nev=2; sq_st.pat[0].arp=(1u<<SQ_CHORDS)|(1u<<SQ_LAYER1);
     cs.arp.rate=6; cs.arp.gate=50; cf_send_config(); web_step(20);
     unsigned warm=web_ms();
     for(unsigned p=0;p<25;p++) clock_at(warm+(p*2000+36)/72); /* 90 BPM */

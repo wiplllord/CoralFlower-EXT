@@ -208,8 +208,8 @@ static void dmp_fire(uint32_t h)
     for (l = 0; l < SQ_NLANE; l++)
         if ((dm_mask(dmp.r, l, dmp.bar) >> h) & 1u) {
             sqp_lane_kit(l, dmp.kit, y->lev[l]);
-            trk_note_on(&trk[CF_PART_DRUM], SQ_LANE_NOTE[l], 100);
-            cfp_midi(0x90u, cfp_ch(CF_PART_DRUM), SQ_LANE_NOTE[l], 100);
+            trk_note_on(&trk[CF_PART_DRUMS], SQ_LANE_NOTE[l], 100);
+            cfp_midi(0x90u, cfp_ch(CF_PART_DRUMS), SQ_LANE_NOTE[l], 100);
             sqp.doff |= (uint16_t)(1u << l);
             sqp.lane_t[l] = cf_now_ms;
         }

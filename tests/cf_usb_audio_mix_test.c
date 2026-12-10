@@ -113,7 +113,7 @@ int main(int argc,char **argv) {
     CHECK(nonzero>10000,"USB recording contains the actual synth sound");
     CHECK(!mute_nonzero,"MASTER zero makes USB silent after the existing output ramp/tail");
     CHECK(!ua.cap_underruns&&!ua.cap_overruns,"no ring loss with actual I2S divider and independent USB clock");
-    CHECK(!sqp.on&&!sqp.n&&!sqp.nb&&!sqp.ln,"external Stop releases sequence voices during capture");
+    CHECK(!sqp.on&&!sqp.n&&!sqp.nb&&!sqp.layer[0].n&&!sqp.layer[1].n,"external Stop releases sequence voices during capture");
     CHECK(mi_r==mi_w&&!midi_in_overflow,"MIDI input was consumed without overflow");
     double expected=24000000.0/544.0*10*(rate==48000?160.0/147.0:1);
     CHECK(fabs(frames-expected)<256,"capture duration follows producer clock within startup latency");

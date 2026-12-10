@@ -49,19 +49,20 @@ static void cf_send_config(void)                 /* the chord settings -> the au
     cfp_cfg.ch_chord = cs.ch_chord;
     cfp_cfg.ch_bass = cs.ch_bass;
     cfp_cfg.ch_layer = cs.ch_layer;
+    cfp_cfg.ch_layer2 = cs.ch_layer2;
     cfp_cfg.ch_drums = cs.ch_drums;
     cfp_cfg.retrig = cs.retrig;
     cfp_cfg.notes_in = cs.notes_in;
     cfp_cfg.in_ch = (uint8_t)(cs.in_ch > CF_INCH_ALL ? cs.in_ch - CF_INCH_ALL : 0u);
     cfp_cfg.arp_on = sq_keys_arp();              /* (a track open: the keys play as it plays, its own ARP) */
     cfp_cfg.arp = cs.arp;
+    memcpy(cfp_cfg.layer_arp, cs.layer_arp, sizeof cs.layer_arp);
+    cfp_cfg.layer_arp_own = cs.layer_arp_own;
     cfp_cfg.bpm = cs.bpm;
     cfp_cfg.clock_in = cs.clock_in == 1u;
     cfp_cfg.clock_out = cs.clock_in == 2u;
-    trk[CF_PART_BASS].p[P_LEVEL] = cs.bass_level;
-    trk[CF_PART_CHORD].p[P_LEVEL] = cs.level_chord;
-    trk[CF_PART_LAYER].p[P_LEVEL] = cs.level_layer;
-    trk[CF_PART_DRUMS].p[P_LEVEL] = cs.level_drums;
+    for (uint32_t part = 0; part < CF_NPART; part++)
+        trk[part].p[P_LEVEL] = *cs_level(part);
     cfp_cfg.cpart = sq_live_part();              /* (the keys play the LAYER's sound while it is open) */
     cfp_cfg.bass_only = sq_live_bass();          /* (.. the bass alone in the frame's BASS) */
     fm1_irq_on();
@@ -196,13 +197,17 @@ static void cv_turned(int d);
 #include "cf_dmui.c"                             /* (the drum machine's page, 0.6) */
 
 /* EDIT's part keys, as printed on the unit: MONO (upper key 8) the bass, POLY (9) the chords, the next (10) the LAYER */
-static uint32_t edit_key_part(int u) { return u == 8 ? CF_PART_BASS : u == 9 ? CF_PART_CHORD : CF_PART_LAYER; }
+static uint32_t edit_key_part(int u)
+{
+    return u == 8 ? CF_PART_BASS : u == 9 ? CF_PART_CHORD :
+           CF_PART_IS_LAYER(cu.edit_part) ? cu.edit_part : CF_PART_LAYER1;
+}
 static uint32_t env_part(void)
 {
-    return cu.env_tgt == 2u ? CF_PART_BASS : cu.env_tgt == 3u ? CF_PART_LAYER : CF_PART_CHORD;
+    return cu.env_tgt >= 3u ? cu.env_tgt - 1u : cu.env_tgt == 2u ? CF_PART_BASS : CF_PART_CHORD;
 }
 /* SAVE's pages: the chord's sound, the bass's, the LAYER's (the sequencer's third sound: the owner, 2026-10-19) */
-#define CF_SAVE_NPG 3u
+#define CF_SAVE_NPG CF_SYNTH_PARTS
 static uint32_t cf_save_part(void) { return cu.page[SCR_SAVE] < CF_SAVE_NPG ? cu.page[SCR_SAVE] : 0u; }
 
 /* the first chord button SEL can edit: the first that is not Off (Side has no Off) */
@@ -332,22 +337,23 @@ static void ui_knob_info(int k, cf_knob_t *o)
             o->dis = 1;
         break;
     }
-    case SCR_ARP:
+    case SCR_ARP: {
+        const cf_arp_t *arp = sq_arp_settings();
         if (cu.page[SCR_ARP] == 0) {             /* Pattern: ON/OFF MODE OCTAVE RATE */
             switch (k) {
-            case 0: kfmt(o->name, 12, "ON/OFF"); kfmt(o->val, 14, cu.arp_on ? "On" : "Off"); break;
-            case 1: kfmt(o->name, 12, "MODE"); kfmt(o->val, 14, CF_ARP_SHORT[cs.arp.mode % CF_ARP_NMODES]); break;
-            case 2: kfmt(o->name, 12, "OCTAVE"); kint(o->val, cs.arp.oct, 0); break;
+            case 0: kfmt(o->name, 12, "ON/OFF"); kfmt(o->val, 14, sq_keys_arp() ? "On" : "Off"); break;
+            case 1: kfmt(o->name, 12, "MODE"); kfmt(o->val, 14, CF_ARP_SHORT[arp->mode % CF_ARP_NMODES]); break;
+            case 2: kfmt(o->name, 12, "OCTAVE"); kint(o->val, arp->oct, 0); break;
             default:
                 kfmt(o->name, 12, "RATE");
-                if (CF_ARP_STRUMMING(cs.arp.mode))   /* (Strum: the time between its notes) */
-                    kint(o->val, cs.arp.strum_ms, " ms");
+                if (CF_ARP_STRUMMING(arp->mode))   /* (Strum: the time between its notes) */
+                    kint(o->val, arp->strum_ms, " ms");
                 else
-                    kfmt(o->val, 14, CF_ARP_RATE[cs.arp.rate % CF_ARP_NRATES]);
+                    kfmt(o->val, 14, CF_ARP_RATE[arp->rate % CF_ARP_NRATES]);
                 break;
             }
         } else {                                 /* Feel: TEMPO GATE SWING LATCH (Strum: held, no swing: dim) */
-            int strum = CF_ARP_STRUMMING(cs.arp.mode);
+            int strum = CF_ARP_STRUMMING(arp->mode);
             switch (k) {
             case 0:
                 kfmt(o->name, 12, "TEMPO");
@@ -356,20 +362,21 @@ static void ui_knob_info(int k, cf_knob_t *o)
                 break;
             case 1:
                 kfmt(o->name, 12, "GATE");
-                kint(o->val, cs.arp.gate, "%");
-                o->bar = (int16_t)((cs.arp.gate - 20) * 255 / 80);
+                kint(o->val, arp->gate, "%");
+                o->bar = (int16_t)((arp->gate - 20) * 255 / 80);
                 o->dis = (uint8_t)strum;
                 break;
             case 2:
                 kfmt(o->name, 12, "SWING");
-                kint(o->val, cs.arp.swing, "%");
-                o->bar = (int16_t)((cs.arp.swing - 50) * 255 / 25);
+                kint(o->val, arp->swing, "%");
+                o->bar = (int16_t)((arp->swing - 50) * 255 / 25);
                 o->dis = (uint8_t)strum;
                 break;
-            default: kfmt(o->name, 12, "LATCH"); kfmt(o->val, 14, cs.arp.latch ? "On" : "Off"); break;
+            default: kfmt(o->name, 12, "LATCH"); kfmt(o->val, 14, arp->latch ? "On" : "Off"); break;
             }
         }
         break;
+    }
     case SCR_SEQ: metro_knob_info(k, o); break;
     case SCR_DRUM: dm_knob_info(k, o); break;
     case SCR_SQ:
@@ -430,8 +437,11 @@ static void ui_knob_info(int k, cf_knob_t *o)
         case GLO_CHANNELS: /* Channels */
             if (k == 0) { kfmt(o->name, 12, "CHORD CH"); kint(o->val, cs.ch_chord + 1, 0); }
             if (k == 1) { kfmt(o->name, 12, "BASS CH"); kint(o->val, cs.ch_bass + 1, 0); }
-            if (k == 2) { kfmt(o->name, 12, "LAYER CH"); kint(o->val, cs.ch_layer + 1, 0); }
+            if (k == 2) { kfmt(o->name, 12, "LAYER 1 CH"); kint(o->val, cs.ch_layer + 1, 0); }
             if (k == 3) { kfmt(o->name, 12, "DRUMS CH"); kint(o->val, cs.ch_drums + 1, 0); }
+            break;
+        case GLO_CHANNELS2:
+            if (k == 0) { kfmt(o->name, 12, "LAYER 2 CH"); kint(o->val, cs.ch_layer2 + 1, 0); }
             break;
         case GLO_RESET: /* Reset: K4 the first step */
             if (k == 3) {
@@ -522,8 +532,8 @@ static void ui_knob_turn(int k, int d)
         break;
     }
     case SCR_ENV:
-        if (cu.env_tgt == 3u) {                  /* the LAYER's own */
-            cf_env_step(CF_PART_LAYER, k, d);
+        if (cu.env_tgt >= 3u) {                  /* the LAYER's own */
+            cf_env_step(env_part(), k, d);
             cf_edited(2u);
             break;
         }
@@ -580,43 +590,53 @@ static void ui_knob_turn(int k, int d)
         }
         break;
     }
-    case SCR_ARP:
-        if (cu.page[SCR_ARP] == 0) {
-            if (k == 0)
+    case SCR_ARP: {
+        if (!k && cu.page[SCR_ARP] == 0) {
+            if (sq_arp_edit) {
+                if (sq_keys_arp() != (d > 0))
+                    sq_arp_toggle();
+            } else {
                 cu.arp_on = (uint8_t)(d > 0);
-            else if (k == 1) {
-                uint32_t old_mode = cs.arp.mode;
-                cs.arp.mode = (uint8_t)clampi(cs.arp.mode + d, 0, CF_ARP_NMODES - 1);
+                cf_send_config();
+            }
+            break;
+        }
+        cf_arp_t *arp = k ? sq_arp_edit_settings() : 0;
+        if (cu.page[SCR_ARP] == 0) {
+            if (k == 1) {
+                uint32_t old_mode = arp->mode;
+                arp->mode = (uint8_t)clampi(arp->mode + d, 0, CF_ARP_NMODES - 1);
 #if CF_EVENT_DIAG
-                if (old_mode != cs.arp.mode) {
-                    cf_diag_start(old_mode, cs.arp.mode, fm1_ms);
+                if (old_mode != arp->mode) {
+                    cf_diag_start(old_mode, arp->mode, fm1_ms);
                     CFD_EVENT(CFD_MAIN, CFD_CONTEXT, 1, cs.snd[0] | (uint32_t)cs.snd[1] << 16,
-                              cs.bpm | (uint32_t)cs.clock_in << 16 | (uint32_t)cu.arp_on << 24);
+                              cs.bpm | (uint32_t)cs.clock_in << 16 | (uint32_t)sq_keys_arp() << 24);
                     CFD_EVENT(CFD_MAIN, CFD_CONTEXT, 2,
-                              cs.arp.rate | (uint32_t)cs.arp.gate << 8 | (uint32_t)cs.arp.swing << 16 | (uint32_t)cs.arp.oct << 24,
-                              cs.arp.strum_ms | (uint32_t)cs.arp.latch << 8);
+                              arp->rate | (uint32_t)arp->gate << 8 | (uint32_t)arp->swing << 16 | (uint32_t)arp->oct << 24,
+                              arp->strum_ms | (uint32_t)arp->latch << 8);
                 }
 #endif
             } else if (k == 2)
-                cs.arp.oct = (uint8_t)clampi(cs.arp.oct + d, 1, 4);
-            else if (CF_ARP_STRUMMING(cs.arp.mode))
-                cs.arp.strum_ms = (uint8_t)clampi(cs.arp.strum_ms + d * (cs.arp.strum_ms < 40 ? 1 : 5), 5, 250);
+                arp->oct = (uint8_t)clampi(arp->oct + d, 1, 4);
+            else if (CF_ARP_STRUMMING(arp->mode))
+                arp->strum_ms = (uint8_t)clampi(arp->strum_ms + d * (arp->strum_ms < 40 ? 1 : 5), 5, 250);
             else
-                cs.arp.rate = (uint8_t)clampi(cs.arp.rate + d, 0, (int)CF_ARP_NRATES - 1);
+                arp->rate = (uint8_t)clampi(arp->rate + d, 0, (int)CF_ARP_NRATES - 1);
         } else {
             if (k == 0 && !cf_sn.ext_clock) {
                 cs.bpm = (uint16_t)clampi(cs.bpm + d, 30, 300);
                 cf_send_metro();
             } else if (k == 1) {
-                cs.arp.gate = (uint8_t)clampi(cs.arp.gate + d * 5, 20, 100);
+                arp->gate = (uint8_t)clampi(arp->gate + d * 5, 20, 100);
             } else if (k == 2) {
-                cs.arp.swing = (uint8_t)clampi(cs.arp.swing + d, 50, 75);
+                arp->swing = (uint8_t)clampi(arp->swing + d, 50, 75);
             } else if (k == 3) {
-                cs.arp.latch = (uint8_t)(d > 0);
+                arp->latch = (uint8_t)(d > 0);
             }
         }
         cf_send_config();
         break;
+    }
     case SCR_SEQ: metro_knob_turn(k, d); break;
     case SCR_DRUM: dm_knob_turn(k, d); break;
     case SCR_SQ:
@@ -670,6 +690,11 @@ static void ui_knob_turn(int k, int d)
                 cs.ch_layer = (uint8_t)clampi(cs.ch_layer + d, 0, 15);
             if (k == 3)
                 cs.ch_drums = (uint8_t)clampi(cs.ch_drums + d, 0, 15);
+            cf_send_config();
+            break;
+        case GLO_CHANNELS2:
+            if (k == 0)
+                cs.ch_layer2 = (uint8_t)clampi(cs.ch_layer2 + d, 0, 15);
             cf_send_config();
             break;
         case GLO_RESET:                                  /* Reset: K4 arms it (the steps after: SAVE) */
@@ -730,7 +755,7 @@ static void ui_say(const char *a, const char *b)
 static uint32_t screen_pages(uint32_t scr)
 {
     if (scr == SCR_GLO)
-        return GLO_NPAGE;                        /* Display, MIDI, OTG & BLE, Channels, Play, Reset (cf_state.h) */
+        return GLO_NPAGE;                        /* the GLO pages (cf_state.h) */
     if (scr == SCR_ENV)
         return 3u;                               /* chord + bass, chord, bass */
     if (scr == SCR_ARP)
@@ -781,7 +806,7 @@ static void ui_select(int d)                     /* SELECT: the bass sound, or a
         return;
     }
     if (cu.scr == SCR_ENV) {                     /* chord + bass (linked: the bass follows), chord, bass, the LAYER */
-        cu.env_tgt = (uint8_t)wrapi(cu.env_tgt + d, 4);
+        cu.env_tgt = (uint8_t)wrapi(cu.env_tgt + d, CF_SYNTH_PARTS + 1);
         cv_turned(d);
         if (cu.env_tgt < 3u) {                   /* (the LAYER's page leaves the chord and bass linked or not) */
             cs.env_link = (uint8_t)(cu.env_tgt == 0u);
@@ -874,17 +899,17 @@ static void ui_algo(int d)                       /* ALGORITHM: the chord algorit
 static uint8_t cu_ctx = 0xFF, cu_env_prev;
 static void ui_ctx_from_track(uint32_t trk)
 {
-    static const uint8_t PART[SQ_NTRK] = {CF_PART_CHORD, CF_PART_BASS, CF_PART_LAYER, 0xFF};
-    uint8_t p = PART[trk % SQ_NTRK];
-    if (p == 0xFFu)
+    uint8_t p = SQ_PART[trk % SQ_NTRK];
+    if (p == CF_PART_DRUMS)
         return;                                  /* (DRUMS: the editors stay as they were) */
     cu_ctx = p;
     cu.edit_part = p;
     cu.page[SCR_EDIT] = 0;
-    if (p == CF_PART_LAYER && cu.env_tgt != 3u) {   /* (ENV: the LAYER's page; back to where it was after) */
-        cu_env_prev = cu.env_tgt;
-        cu.env_tgt = 3;
-    } else if (p != CF_PART_LAYER && cu.env_tgt == 3u) {
+    if (CF_PART_IS_LAYER(p)) {
+        if (cu.env_tgt < 3u)
+            cu_env_prev = cu.env_tgt;
+        cu.env_tgt = (uint8_t)(p + 1u);
+    } else if (cu.env_tgt >= 3u) {
         cu.env_tgt = cu_env_prev < 3u ? cu_env_prev : (cs.env_link ? 0u : 1u);
     }
 }
@@ -893,6 +918,7 @@ static void ui_open(uint32_t scr)
 {
     cf_bt_hold = 0;
     uint32_t was = cu.scr;
+    int was_layer_arp = was == SCR_ARP && sq_arp_edit;
     if (sq_screen(was) && !sq_screen(scr) && scr != SCR_SEQ)
         ui_ctx_from_track(squ.trk);
     cu.scr = (uint8_t)(scr == was && scr != SCR_HOME ? SCR_HOME : scr);
@@ -902,7 +928,9 @@ static void ui_open(uint32_t scr)
         cu.sel_btn = sel_first();
     if ((was == SCR_SEQ || sq_screen(was)) != (cu.scr == SCR_SEQ || sq_screen(cu.scr)))
         cf_send_metro();
-    if (sq_screen(was) || sq_screen(cu.scr) || was == SCR_EDIT || cu.scr == SCR_EDIT || was == SCR_ENV ||
+    if (cu.scr != SCR_ARP)
+        sq_arp_edit = 0;
+    if (was_layer_arp || sq_screen(was) || sq_screen(cu.scr) || was == SCR_EDIT || cu.scr == SCR_EDIT || was == SCR_ENV ||
         cu.scr == SCR_ENV || was == SCR_SAVE || cu.scr == SCR_SAVE)   /* (the LAYER open or left: where the keys play,
                                                   * cf_send_config) */
         cf_send_config();
@@ -1022,9 +1050,19 @@ static void ui_button(uint32_t b)
     if (cu.scr == SCR_SQED && squ.sel_down && !squ.cpy &&
         (b == B_PLAY || b == B_REC || b == B_EDIT || b == B_OCTUP))
         squ.sel_off = 1;                         /* (SEL held in a track: these call its clear off, and do their own) */
+    if (cu.scr == SCR_ARP && sq_arp_edit && (b == B_ARP || b == B_SAVE)) {
+        ui_open(SCR_SQED);
+        return;
+    }
     if (sq_screen(cu.scr)) {                     /* the sequencer's own: EDIT / SEL open, SEL clears, SAVE back, GLO */
-        if (cu.scr == SCR_SQED && b == B_ARP) {  /* ARP in a track: its own arpeggiator on / off (CHORDS, LAYER) */
-            sq_arp_toggle();
+        if (cu.scr == SCR_SQED && b == B_ARP) {
+            if (squ.edit_down && !squ.mv && sq_layer(squ.trk)) {
+                squ.edit_down = 0;
+                sq_arp_edit = 1;
+                ui_open(SCR_ARP);
+            } else {
+                sq_arp_toggle();
+            }
             return;
         }
         if (cu.scr == SCR_SQED && b == B_EDIT) { /* EDIT held in a track: SELECT moves the frame's chord */
@@ -1176,8 +1214,19 @@ static void cf_save_name_init(void)
 }
 static void cf_save_open(void)
 {
-    uint32_t part = cu.scr == SCR_EDIT ? cu.edit_part : cu.scr == SCR_ENV ? env_part() : cu_ctx < 3u ? cu_ctx :
-                    (!cu.edited[0] && cu.edited[1]) ? 1u : (!cu.edited[0] && cu.edited[2]) ? 2u : 0u;
+    uint32_t part = CF_PART_CHORD;
+    if (cu.scr == SCR_EDIT)
+        part = cu.edit_part;
+    else if (cu.scr == SCR_ENV)
+        part = env_part();
+    else if (cu_ctx < CF_SYNTH_PARTS)
+        part = cu_ctx;
+    else
+        for (uint32_t i = 0; i < CF_SYNTH_PARTS; i++)
+            if (cu.edited[i]) {
+                part = i;
+                break;
+            }
     cu.page[SCR_SAVE] = (uint8_t)part;
     cu.save_new = cf_snd[part].kind == PK_INIT || !(cu.edited[part] || cf_snd[part].kind == PK_USER);
     cu.save_hold = 0;
@@ -1192,7 +1241,7 @@ static void ui_snd_slot_changed(uint32_t slot, const cf_snd_t *m)
 {
     uint32_t p, t;
     for (p = 0; p < SQ_NPAT; p++)
-        for (t = 0; t < 3u; t++) {
+        for (t = 0; t < CF_SYNTH_PARTS; t++) {
             const cf_sref_t *r = &cfps.r[p][t];
             if (!r->own || r->kind != PK_USER || r->slot != slot)
                 continue;
@@ -1209,7 +1258,7 @@ static void cf_save_delete(void)
     uint32_t part = cf_save_part();
     char b[24], nm[13];
     int res;
-    cf_sref_t home[3];
+    cf_sref_t home[CF_SYNTH_PARTS];
     uint32_t cur = sq_cur_pat(), slot = cf_snd[part].slot;
     str_cpy(nm, cf_snd[part].name, sizeof nm);
     sq_home_keep(home);
@@ -1239,7 +1288,7 @@ static void cf_save_do(void)
     for (i = 0; name[i] == ' '; i++)
         ;
     {
-        cf_sref_t home[3];
+        cf_sref_t home[CF_SYNTH_PARTS];
         uint32_t cur = sq_cur_pat();
         int own = cur < SQ_NPAT && cfps.r[cur][part].own;
         sq_home_keep(home);
@@ -1257,10 +1306,7 @@ static void cf_save_do(void)
             cfk_drop(cur + 1u, part);
             cfk_take(part, cur + 1u);
         } else {
-            if (part == CF_PART_LAYER)
-                cs.snd_layer = (uint16_t)cf_snd_pos(part);
-            else
-                cs.snd[part] = (uint16_t)cf_snd_pos(part);
+            *cs_sound(part) = (uint16_t)cf_snd_pos(part);
             cfk_drop(0, part);
             cfk_take(part, 0);
         }
@@ -1376,7 +1422,10 @@ static void ui_note_key_aged(int key, int down, int age_ms)   /* age_ms: -1 the 
                 cu.page[SCR_EDIT] = (uint8_t)clampi(cu.page[SCR_EDIT], 0, (int)cfe_npages(cu.edit_part, (uint32_t)u) - 1);
             } else if (u >= 8 && u <= 10) {      /* MONO the bass's sound, POLY the chord's (the keys' print: the
                                                   * owner, 2026-10-19), the next the LAYER's */
-                cu.edit_part = (uint8_t)edit_key_part(u);
+                uint32_t part = edit_key_part(u);
+                if (u == 10 && CF_PART_IS_LAYER(cu.edit_part))
+                    part = part == CF_PART_LAYER1 ? CF_PART_LAYER2 : CF_PART_LAYER1;
+                cu.edit_part = (uint8_t)part;
                 cu.page[SCR_EDIT] = 0;
                 cf_send_config();                /* (the keys play the sound edited: the LAYER's too) */
             }
@@ -1596,7 +1645,7 @@ static void ui_keycap(int key, cf_keycap_t *o)
             str_cpy(o->top, cfe_key_name(cu.edit_part, (uint32_t)u), 8);
             o->style = u == cu.edit_sec ? KC_ON : KC_BTN;
         } else if (u >= 8 && u <= 10) {
-            str_cpy(o->top, u == 8 ? "BAS" : u == 9 ? "CHD" : "LAY", 8);
+            str_cpy(o->top, u == 8 ? "BAS" : u == 9 ? "CHD" : cu.edit_part == CF_PART_LAYER2 ? "LY2" : "LY1", 8);
             o->style = edit_key_part(u) == cu.edit_part ? KC_SOUNDING : KC_BTN;
         } else {
             o->style = KC_OFF;
@@ -1781,7 +1830,7 @@ static void cf_leds(void)
                 cf_led(squ.mv ? lit : mid, panel.btn[B_EDIT], 1);
             if (squ.trk != SQ_DRUMS)
                 cf_led(clear ? mid : faint, panel.btn[B_SCL], 1);
-            if (squ.trk == SQ_CHORDS || squ.trk == SQ_LAYER)   /* (ARP: the track's own, lit while on) */
+            if (sq_can_arp(squ.trk))   /* (ARP: the track's own, lit while on) */
                 cf_led((p->arp >> squ.trk) & 1u ? lit : dim, panel.btn[B_ARP], 1);
         }
         if (cf_sn.sq_on)
@@ -1805,7 +1854,7 @@ static void cf_leds(void)
         if (cf_sn.sq_on)                         /* the sequencer plays elsewhere: SEQ up, as ARP is */
             cf_led(mid, panel.btn[B_SEQ], 1);
     }
-    if (cu.arp_on && !sq && !rm)                        /* the arpeggiator plays: ARP lit wherever it opens (not on the
+    if (sq_keys_arp() && !sq && !rm)                        /* the arpeggiator plays: ARP lit wherever it opens (not on the
                                                   * sequencer: it does nothing there) */
         cf_led(lit, panel.btn[B_ARP], 1);
     cf_led(cs.chord.octave < 0 ? (cs.chord.octave < -1 ? lit : mid) : faint, panel.btn[B_OCTDN], 1);
@@ -1957,7 +2006,7 @@ static void cf_feed_plant(uint32_t dt)
 static int cf_editing_part(void) { return cu.scr == SCR_EDIT ? (int)cu.edit_part : -1; }
 static void cf_edited(uint32_t part)
 {
-    if (part < 3u) {
+    if (part < CF_SYNTH_PARTS) {
         cu.edited[part] = 1;
         cfk_on[part] = 1;                        /* (kept over a power-off: cf_settings.c) */
         cfk_gen[part] = cf_snd_gen[part];
@@ -1998,15 +2047,23 @@ static void cf_ui_init(void)
     }
     cs.snd[0] = (uint16_t)cf_snd_pos(CF_PART_CHORD);
     cs.snd[1] = (uint16_t)cf_snd_pos(CF_PART_BASS);
-    if (cs.snd_layer != 0xFFFFu)                 /* the LAYER's sound; a new unit's: a soft lead, else the second sound */
-        cf_snd_load_index(CF_PART_LAYER, cs.snd_layer);
+    for (uint32_t part = CF_PART_LAYER1; part < CF_SYNTH_PARTS; part++) {
+        uint16_t *sound = cs_sound(part);
+        if (*sound != 0xFFFFu)
+            cf_snd_load_index(part, *sound);
 #if FELUCCA_VA
-    else if (!cf_snd_find(CF_PART_LAYER, ENGI_VA, "SOFT LEAD"))
+        else if (!cf_snd_find(part, ENGI_VA, "SOFT LEAD"))
 #else
-    else
+        else
 #endif
-        cf_snd_load_index(CF_PART_LAYER, 2);
-    cs.snd_layer = (uint16_t)cf_snd_pos(CF_PART_LAYER);
+            cf_snd_load_index(part, 2);
+        /* Resolving the new layer's default on a legacy boot is not an edit. */
+        int migrated_default = part == CF_PART_LAYER2 && *sound == 0xFFFFu && cfs_loaded &&
+                               cfs_saved == cfs_fnv(&cs, sizeof cs);
+        *sound = (uint16_t)cf_snd_pos(part);
+        if (migrated_default)
+            cfs_seen = cfs_saved = cfs_fnv(&cs, sizeof cs);
+    }
     cf_drums_init();
     sq_home_poll();                              /* (the pattern PLAY plays, if none was kept) */
     sq_snd_force = 1;

@@ -49,21 +49,22 @@
 #ifndef FELUCCA_DRUM
 #define FELUCCA_DRUM 1                                /* as coralflower.c: the sequencer's DRUMS on part 2 */
 #endif
-#define DRUM_PART0 3u              /* as coralflower.c: the drums on part 3, the LAYER on part 2 */
+#include "cf_parts.h"
+#define NPART CF_NPART
+#define DRUM_PART0 CF_PART_DRUMS
 #define DRUM_NPART 1u
 #define DRUM_LANE_KNOBS 1          /* as coralflower.c: each drum its own kit */
-#define ENG_STATE_NPART 3u
-#define VA_NPART 3u
+#define ENG_STATE_NPART CF_SYNTH_PARTS
+#define VA_NPART CF_SYNTH_PARTS
 #define CF_NTAIL 1u                /* as coralflower.c: the tail */
-#define TRK_GLIDE(t) ((t) == &trk[2] ? (t)->p[P_GLIDE] : 0)   /* voice.c: only the LAYER's sound glides itself; the
-                                    * chords glide by their player (cf_play.c), the bass with them */
+#define TRK_GLIDE(t) (CF_PART_IS_LAYER((t) - trk) ? (t)->p[P_GLIDE] : 0)
 #define CF_VLOAD 1                 /* as coralflower.c: voices by the measured load (voice.c); the clock is the HAL's */
 static uint32_t fm1_ticks(void);   /* (emu_hal_fw.h, after the firmware's first part) */
 #define VL_NOW() fm1_ticks()
 static void cf_boot_note(void);    /* as coralflower.c */
 #define VOICE_NEW_NOTE() cf_boot_note()
 #ifndef MIX_NPART
-#define MIX_NPART 4u
+#define MIX_NPART NPART
 #endif
 #ifndef FELUCCA_ANALOG
 #define FELUCCA_ANALOG 0                              /* as choralroot.c: ANALOG retired (engine 0) */

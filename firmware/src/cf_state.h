@@ -20,7 +20,7 @@ enum {
     SCR_N
 };
 /* GLOBAL's pages in their order (0.7.2-rc51, the owner: OTG & BLE before Channels) */
-enum { GLO_DISPLAY, GLO_MIDI, GLO_OTG, GLO_CHANNELS, GLO_PLAY, GLO_RESET, GLO_NPAGE };
+enum { GLO_DISPLAY, GLO_MIDI, GLO_OTG, GLO_CHANNELS, GLO_CHANNELS2, GLO_PLAY, GLO_RESET, GLO_NPAGE };
 static const char *const SCR_NAME[SCR_N] = {"HOME", "CHORD", "ENVELOPE", "BASS", "SOUND", "GLOBAL", "EFFECTS",
                                              "ARPEGGIO", "METRONOME", "SAVE", "SEQUENCER",
                                              "PATTERN", "RHYTHM MACHINE"};
@@ -89,6 +89,11 @@ typedef struct {
                                   * cf_sequi.c sq_home_poll): CF_RESUME_ON | pattern 0..7, or CF_RESUME_ON |
                                   * CF_RESUME_SONG | the block the song's frame is on; 0 none. In what was the record's
                                   * padding byte: its size stays, 0.4.1 reads it */
+    uint16_t snd_layer2;         /* appended after the 188-byte settings of CoralFlower 8.0.1 */
+    uint8_t level_layer2, ch_layer2;
+    cf_arp_t layer_arp[CF_NLAYERS];
+    uint8_t layer_arp_own;      /* bit per layer: otherwise it follows the global ARP settings */
+    uint8_t ext_reserved;
 } cf_set_t;
 #define CF_RESUME_ON 0x80u
 #define CF_RESUME_SONG 0x40u
@@ -96,6 +101,25 @@ typedef struct {
 #define CF_INCH_ALL 1u         /* cs.in_ch: every channel; 2..17 channels 1..16 */
 
 static cf_set_t cs;
+
+static uint16_t *cs_sound(uint32_t part)
+{
+    switch (part) {
+    case CF_PART_LAYER1: return &cs.snd_layer;
+    case CF_PART_LAYER2: return &cs.snd_layer2;
+    default: return &cs.snd[part];
+    }
+}
+static uint8_t *cs_level(uint32_t part)
+{
+    switch (part) {
+    case CF_PART_BASS: return &cs.bass_level;
+    case CF_PART_LAYER1: return &cs.level_layer;
+    case CF_PART_LAYER2: return &cs.level_layer2;
+    case CF_PART_DRUMS: return &cs.level_drums;
+    default: return &cs.level_chord;
+    }
+}
 
 static void cs_defaults(cf_set_t *s)
 {
@@ -137,6 +161,12 @@ static void cs_defaults(cf_set_t *s)
     s->ch_drums = 9;                             /* (channel 10: General MIDI's drums) */
     s->seq_hint = 0;
     s->resume = 0;
+    s->snd_layer2 = 0xFFFFu;
+    s->level_layer2 = 104;
+    s->ch_layer2 = 3;
+    for (uint32_t l = 0; l < CF_NLAYERS; l++)
+        s->layer_arp[l] = s->arp;
+    s->layer_arp_own = s->ext_reserved = 0;
 }
 
 /* --------------------------------------------------------- the UI's own --- */
@@ -174,9 +204,9 @@ typedef struct {
     uint32_t frames;
     uint32_t idle_ms;            /* since the last touch */
     uint8_t upd_left, upd_stub;  /* the update gesture's countdown (cf_shim.c cr_update_poll) */
-    uint8_t edited[3];           /* a part's sound changed since it was loaded (SAVE keeps it): chord, bass, layer */
+    uint8_t edited[CF_SYNTH_PARTS];           /* a part's sound changed since it was loaded (SAVE keeps it): chord, bass, layer */
 } cf_ui_t;
-enum { POP_NONE, POP_SOUND_CHORD, POP_SOUND_BASS, POP_ALGO, POP_OCTAVE, POP_MSG, POP_SOUND_LAYER };
+enum { POP_NONE, POP_SOUND_CHORD, POP_SOUND_BASS, POP_ALGO, POP_OCTAVE, POP_MSG, POP_SOUND_LAYER1, POP_SOUND_LAYER2 };
 static cf_ui_t cu;
 
 /* the plant */

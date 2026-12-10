@@ -101,7 +101,7 @@ static uint32_t vl_wait_ticks;                          /* this half's time core
 static uint32_t vl_fx_ticks;                            /* this half's effects chain time (cf_fxq.c), core 1's mostly */
 static uint32_t vl_non_ticks[NPART];                    /* this half's note-on time per part (trk_note_on) */
 static uint16_t vl_non_max[NPART];
-enum { VLS_EVQ, VLS_MODE, VLS_MIDI, VLS_SEQ, VLS_PLAY, VLS_OFF, VLS_F0, VLS_F1, VLS_F2, VLS_F3, VLS_RES, VLS_MOUT, VLS_N };   /* the step's burst (cf_out.c cf_audio_block):
+enum { VLS_EVQ, VLS_MODE, VLS_MIDI, VLS_SEQ, VLS_PLAY, VLS_OFF, VLS_F0, VLS_F1, VLS_F2, VLS_F3, VLS_RES, VLS_MOUT, VLS_F4, VLS_N };   /* the step's burst (cf_out.c cf_audio_block):
                                                          * UI events, clock mode, MIDI in, the sequencer, the other
                                                          * players, the note-offs (trk_note_off); each track's
                                                          * steps (cf_seqp.c sqp_fire, note-ons in), the chords
@@ -806,7 +806,7 @@ static void trk_note_on_now(track_t *t, uint32_t note, uint32_t vel)
     {
         uint32_t sounding = t->mono_note && t->v[0].active && t->v[0].gate, want;
         mono_remove(t, note);
-        if (t->nmono >= NVOICE)
+        if (t->nmono >= NELEM(t->mono_stack))
             mono_remove(t, t->mono_stack[0]);
         t->mono_stack[t->nmono++] = (uint8_t)note;
         if (ENGINES[t->engine]->mono_key)

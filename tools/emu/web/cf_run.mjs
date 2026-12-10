@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../../..");
-await import(path.join(HERE, "keymap.js"));
+await import(new URL("./keymap.js", import.meta.url));
 const { BTN, noteName } = globalThis.FM1;
 const script = fs.readFileSync(process.argv[2], "utf8");
 const outDir = process.argv[3] || path.join(ROOT, "build/cf-run");

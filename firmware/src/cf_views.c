@@ -407,21 +407,22 @@ static void view_usb(int x0)
 /* ----------------------------------------------------- GLOBAL > MIDI --- */
 /* the unit, its USB cable, two lanes out of it: the chord part on its channel, the bass on its own; a note sent runs
  * along its lane. MIDI OUT Off: the lanes dark, cut */
-static uint32_t cv_mpulse[4][4];
-static uint8_t cv_mp_i[4], cv_m_onset, cv_m_nb;
-static uint32_t cv_m_sq[2];                      /* (the sequencer's LAYER and DRUMS: their last step seen) */
+static uint32_t cv_mpulse[CF_NPART][4];
+static uint8_t cv_mp_i[CF_NPART], cv_m_onset, cv_m_nb;
+static uint32_t cv_m_sq[CF_NPART];                      /* (the sequencer's LAYER and DRUMS: their last step seen) */
 /* GLO > MIDI and > Channels: the unit, four lanes out of it to the four channels (the chord, the bass, the
  * sequencer's LAYER and DRUMS), a pulse down a lane for each note that goes out; cut when MIDI OUT is off */
 static void view_midi(int x0)
 {
-    static const char *const NM[4] = {"CHORD", "BASS", "LAYER", "DRUMS"};
+    static const char *const NM[CF_NPART] = {"CHORD", "BASS", "LAYER 1", "LAYER 2", "DRUMS"};
     int ym = VIEW_Y + 32, xa = x0 + 54, xb = x0 + 160, p, i;
-    int on = cs.midi_out, chs = cu.page[SCR_GLO] == GLO_CHANNELS;
-    uint8_t ch[4];
+    int on = cs.midi_out, page = cu.page[SCR_GLO], chs = page == GLO_CHANNELS || page == GLO_CHANNELS2;
+    uint8_t ch[CF_NPART];
     ch[0] = cs.ch_chord;
     ch[1] = cs.ch_bass;
     ch[2] = cs.ch_layer;
-    ch[3] = cs.ch_drums;
+    ch[CF_PART_LAYER2] = cs.ch_layer2;
+    ch[CF_PART_DRUMS] = cs.ch_drums;
     if (cf_sn.onset != cv_m_onset) {            /* a chord began: one pulse down its lane, one down the bass's */
         cv_m_onset = cf_sn.onset;
         cv_mpulse[0][cv_mp_i[0]++ & 3u] = cu.now ? cu.now : 1u;
@@ -431,10 +432,10 @@ static void view_midi(int x0)
         cv_mpulse[1][cv_mp_i[1]++ & 3u] = cu.now ? cu.now : 1u;
     }
     cv_m_nb = cf_sn.nb ? cf_sn.bass[0] : 0u;
-    for (p = 0; p < 2; p++)                      /* the sequencer's LAYER, DRUMS: a step that sounded */
-        if (cf_sn.sq_lit_t[SQ_LAYER + p] != cv_m_sq[p]) {
-            cv_m_sq[p] = cf_sn.sq_lit_t[SQ_LAYER + p];
-            cv_mpulse[2 + p][cv_mp_i[2 + p]++ & 3u] = cu.now ? cu.now : 1u;
+    for (p = CF_PART_LAYER1; p < (int)CF_NPART; p++)
+        if (cf_sn.sq_lit_t[SQ_TRACK[p]] != cv_m_sq[p]) {
+            cv_m_sq[p] = cf_sn.sq_lit_t[SQ_TRACK[p]];
+            cv_mpulse[p][cv_mp_i[p]++ & 3u] = cu.now ? cu.now : 1u;
         }
     /* the unit */
     fb_rbox(x0 + 12, ym - 15, 36, 30, 3, cf_panel(2));
@@ -452,8 +453,8 @@ static void view_midi(int x0)
         fb_text_c(&CF_FONT_MICRO, x0 + 30, ym - 26, "CLOCK OUT", on ? C_ACC(1) : FL_INK3, 1);
         fb_rect(x0 + 28, ym - 19, 4, 4, lit && on ? C_ACC(0) : FL_BG3);
     }
-    for (p = 0; p < 4; p++) {                    /* four lanes 18 px apart, their names on them */
-        int lane = ym - 27 + p * (chs ? 18 : 15), mid = (xa + xb) / 2;   /* (MIDI: closer, NOTES IN's lines below) */
+    for (p = 0; p < (int)CF_NPART; p++) {
+        int lane = ym - 29 + p * (chs ? 16 : 13), mid = (xa + xb) / 2;
         uint8_t c = on ? (p ? FL_INK2 : C_ACC(1)) : FL_BG3;
         char b[8];
         fb_line(x0 + 48, ym, xa, lane, c);
@@ -473,7 +474,7 @@ static void view_midi(int x0)
             }
         fb_text_halo(&CF_FONT_UI, xa + 6, lane - 6, NM[p], on ? FL_INK2 : FL_INK3, FL_BG, 1);
         fb_rbox(xb, lane - 7, 46, 14, 3, on ? cf_panel(2) : cf_panel(1));
-        if (chs)                                 /* (Channels: the knob over each, K1..K4) */
+        if ((page == GLO_CHANNELS && p != CF_PART_LAYER2) || (page == GLO_CHANNELS2 && p == CF_PART_LAYER2))
             fb_rframe(xb, lane - 7, 46, 14, C_ACC(1));
         str_cpy(b, "CH ", sizeof b);
         kint(b + 3, ch[p] + 1, 0);
@@ -1416,8 +1417,9 @@ static int cv_arp_k(int mode, int len, int i)   /* the arpeggiator's walk (cf_ar
 }
 static void view_arp(int x0)
 {
-    const int mode = cs.arp.mode % CF_ARP_NMODES, run = cf_sn.arp_on && cf_sn.arp_n;
-    int n, i, oc = cs.arp.oct >= 1 && cs.arp.oct <= 4 ? cs.arp.oct : 1, len, lo = 127, hi = 0, sw = 12;
+    const cf_arp_t *arp = sq_arp_settings();
+    const int mode = arp->mode % CF_ARP_NMODES, run = cf_sn.arp_on && cf_sn.arp_n;
+    int n, i, oc = arp->oct >= 1 && arp->oct <= 4 ? arp->oct : 1, len, lo = 127, hi = 0, sw = 12;
     int xa = x0 + 12, yt = VIEW_Y + 2, h = 40, cur = run ? (int)((cf_sn.arp_idx + 15u) % 16u) : -1;
     uint8_t note[CF_MAX_NOTES], seq[16];
     static const char *const WHAT[CF_ARP_NMODES] = {"low to high, over and over", "high to low, over and over",
@@ -1446,7 +1448,7 @@ static void view_arp(int x0)
     }
     len = n * oc;
     if (CF_ARP_STRUMMING(mode)) {                /* the strum: all of them, one after another */
-        int k = len > 16 ? 16 : len, gp = 2 + cs.arp.strum_ms / 6;
+        int k = len > 16 ? 16 : len, gp = 2 + arp->strum_ms / 6;
         for (i = 0; i < k; i++) {
             int j = mode == CF_ARP_STRUM_DOWN ? k - 1 - i : i;
             seq[i] = (uint8_t)(note[j % n] + 12 * (j / n));
@@ -1471,8 +1473,8 @@ static void view_arp(int x0)
         }
         for (i = 0; i < 16; i++) {
             int y = yt + h - (hi > lo ? (seq[i] - lo) * h / (hi - lo) : h / 2);
-            int x = xa + i * sw + ((i & 1) ? sw * (cs.arp.swing - 50) / 50 : 0);
-            int w = sw * cs.arp.gate / 100 - 1;
+            int x = xa + i * sw + ((i & 1) ? sw * (arp->swing - 50) / 50 : 0);
+            int w = sw * arp->gate / 100 - 1;
             fb_rect(x, y - 1, w < 2 ? 2 : w, 3, i == cur ? C_ACC(0) : run ? C_ACC(2) : FL_INK3);
         }
         for (i = 0; i <= 16; i += 4)              /* the beats: every four steps */
@@ -1484,9 +1486,9 @@ static void view_arp(int x0)
         fb_rbox(x0 + 164, VIEW_Y + 50, 44, 11, 2, C_ACC(1));
         fb_text_c(&CF_FONT_UI, x0 + 186, VIEW_Y + 49, "LATCH", FL_BG, 1);
     }
-    draw_chip_text(x0 + 6, VIEW_Y + 62, !cu.arp_on ?
+    draw_chip_text(x0 + 6, VIEW_Y + 62, !sq_keys_arp() ?
                  (cu.page[SCR_ARP] ? "off: turn [SELECT] to Pattern" : "off: turn [KNOB1] to play it") : cu.page[SCR_ARP] ?
-                 (cs.arp.latch ? "plays on when you let go" : "stops when you let go") : run ? WHAT[mode] :
+                 (arp->latch ? "plays on when you let go" : "stops when you let go") : run ? WHAT[mode] :
                  "hold a chord to play it", FL_INK3);
 }
 

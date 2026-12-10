@@ -24,7 +24,7 @@ KINDS = (None, "mode", "config", "save_begin", "save_end", "flash_begin", "flash
          "shed", "shed_request", "audio_late", "block_late", "audio_state", "voices", "arp_note", "pcm",
          "usb_arm_gap", "usb_service_gap", "usb_ring", "usb_stream", "context", "flash_window", "part",
          "counts", "shed_counts", "voice_totals", "peak", "part_peak", "peak_irq")
-CAPACITY = (44, 115, 80, 350)
+CAPACITY = (44, 116, 80, 370)   # accepts the smaller four-track recordings too
 
 
 def decode_page(data):

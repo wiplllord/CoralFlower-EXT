@@ -50,6 +50,7 @@ enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_FM6BANK 
        OBJ_CFTWK7 = OBJ_CFTWK0 + 7,
        OBJ_CFBLE,                             /* device-local radio identity/bonds, A0000/A1000; no musical backup */
        OBJ_CFSEQ6,                            /* seventh chunk: A2000/A3000, existing IDs stay fixed */
+       OBJ_CFEDIT_LAYER2,                     /* A4000/A5000: HOME sound tweaks for LAYER 2 */
 #endif
        OBJ_COUNT
 #endif
@@ -112,6 +113,8 @@ static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy 
         return 0xA0000u + copy * ST_SECTOR;   /* SAMPLE and CZ are disabled in CoralFlower */
     if (obj == OBJ_CFSEQ6)
         return 0xA2000u + copy * ST_SECTOR;
+    if (obj == OBJ_CFEDIT_LAYER2)
+        return 0xA4000u + copy * ST_SECTOR;
     if (obj == OBJ_CFLOOP)
         return 0xB6000u + copy * ST_SECTOR;
     if (obj >= OBJ_CFSEQ0 && obj <= OBJ_CFSEQ5)
@@ -157,7 +160,7 @@ static uint8_t st_buf[ST_PAYLOAD_MAX] __attribute__((aligned(4)));
 /* the old looper's object keeps the drum machine's record since 0.6 (cf_dmui.c), a log of 256-byte entries too, once
  * no loop of 0.3.1 waits in it (dm_load: such a loop's record is longer than an entry) */
 static uint8_t st_loop_log;
-#define ST_LOGGED(obj) ((obj) == (uint32_t)(ST_LOG_OBJ) || ((obj) >= OBJ_CFEDIT0 && (obj) <= OBJ_CFTWK7) || \
+#define ST_LOGGED(obj) ((obj) == (uint32_t)(ST_LOG_OBJ) || ((obj) >= OBJ_CFEDIT0 && (obj) <= OBJ_CFTWK7) || (obj) == OBJ_CFEDIT_LAYER2 || \
                         ((obj) == OBJ_CFLOOP && st_loop_log))
 #define ST_LSZ(obj) ((obj) == (uint32_t)(ST_LOG_OBJ) || (obj) == OBJ_CFLOOP ? 256u : 512u)
 #else

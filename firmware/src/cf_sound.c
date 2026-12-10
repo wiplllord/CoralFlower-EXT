@@ -7,14 +7,10 @@
  * sounds, the basses). PRESETS turns the chord part through its list, SELECT (on HOME) the bass part through its. A load releases the part's notes (panic_req, the audio side) and keeps what is the part's
  * own: its level, pan and effect sends (cr_bank.c param_kept). Included after cr_bank.c (pools) and cf_out.c. */
 
-#define CF_PART_CHORD 0u
-#define CF_PART_BASS 1u
-#define CF_PART_LAYER 2u                         /* the sequencer's LAYER: a sound of its own, from the chord sounds */
-#define CF_PART_DRUMS 3u                         /* the sequencer's DRUMS (the DRUM engine) */
 
 typedef struct { char name[13]; uint8_t engine, kind, fk, slot; uint16_t pos; } cf_snd_t;
-static cf_snd_t cf_snd[3];
-static uint8_t cf_snd_gen[3];                    /* each part's sound loads and saves: an edit belongs to one of them
+static cf_snd_t cf_snd[CF_SYNTH_PARTS];
+static uint8_t cf_snd_gen[CF_SYNTH_PARTS];                    /* each part's sound loads and saves: an edit belongs to one of them
                                                   * (cf_settings.c keeps a part's unsaved edits with the sound they were
                                                   * made on; another sound loaded, they are gone) */
 
@@ -154,7 +150,7 @@ static void cf_part_voice(track_t *t, uint32_t part)
      * monophonic: a new bass note cuts the old one's release tail). The chord sound keeps its glide, HOME's GLIDE
      * (0.5: the sound's own, cf_play.c cfp_glide_g), which glides the bass with it; the bass sound has none. The
      * LAYER keeps the sound's voice and glide (cf_edit.c's Glide page, saved with the sound) */
-    if (part == CF_PART_LAYER)
+    if (CF_PART_IS_LAYER(part))
         return;
     t->p[P_VOICE] = V_POLY;
     if (part == CF_PART_BASS)
@@ -297,7 +293,7 @@ static void cf_pool_load(uint32_t part, uint32_t e, uint32_t pos)
     cf_snd[part].fk = en.fk;
     cf_snd[part].slot = en.slot;
     cf_snd[part].pos = (uint16_t)pos;
-    cf_snd_gen[part % 3u]++;
+    cf_snd_gen[part]++;
 }
 
 /* ------------------------------------------------------ a sound made ready ahead --- */
@@ -315,7 +311,8 @@ typedef struct {
     uint8_t blob[ENG_BLOB_MAX];
     cf_snd_t meta;
 } cf_stage_t;
-static cf_stage_t cf_stage[3];
+/* Each synth part can have its next sound ready before a bar boundary. */
+static cf_stage_t cf_stage[CF_SYNTH_PARTS] __attribute__((section(".pool")));
 
 /* place pos of engine e as part's sound, into s (the part itself untouched: what cf_pool_load and the engines'
  * track_loaded would make of it) */
@@ -370,7 +367,7 @@ static void cf_snd_build(uint32_t part, uint32_t e, uint32_t pos, cf_stage_t *s)
             s->p[P_E0 + i] = en->edit[i].def;
         str_cpy(s->meta.name, "INIT", sizeof s->meta.name);
     }
-    if (part != CF_PART_LAYER) {                 /* (cf_part_voice) */
+    if (!CF_PART_IS_LAYER(part)) {                 /* (cf_part_voice) */
         s->p[P_VOICE] = V_POLY;
         if (part == CF_PART_BASS)
             s->p[P_GLIDE] = 0;
@@ -455,7 +452,7 @@ static void cf_snd_meta(uint32_t e, uint32_t pos, cf_snd_t *m)
  * VA voices twice an FM one's, though the two cost about the same: it would end every tail at once); the core's load
  * rules it: a new note on a tight core (over 70 %) takes one of its voices, an overload sheds them first (voice.c
  * voice_tail_yield, cf_fx.c SHED_FIRST). fx.c mixes it while it rings */
-static const uint8_t CF_TAIL_RANK[3] = {3u, 1u, 2u};   /* chord, bass, LAYER */
+static const uint8_t CF_TAIL_RANK[CF_SYNTH_PARTS] = {3u, 1u, 2u, 2u};   /* chord, bass, LAYER */
 static uint8_t cf_tail_part = 0xFFu;             /* whose sound rings there */
 static int cf_tail_rings(void)
 {
@@ -469,11 +466,11 @@ static void cf_tail_take(uint32_t part)
 {
     track_t *s = &trk[part], *d = &trk[NTRK];
     uint32_t i, any = 0;
-    if (part > 2u || s->xf_on || s->eng_req != s->engine)
+    if (part >= CF_SYNTH_PARTS || s->xf_on || s->eng_req != s->engine)
         return;                                  /* (mid engine switch: its notes wait in xp_note, none ring) */
     for (i = 0; i < NVOICE; i++)
         any |= s->v[i].active && s->v[i].stage != 4u;
-    if (!any || (cf_tail_rings() && cf_tail_part < 3u && CF_TAIL_RANK[cf_tail_part] > CF_TAIL_RANK[part]))
+    if (!any || (cf_tail_rings() && cf_tail_part < CF_SYNTH_PARTS && CF_TAIL_RANK[cf_tail_part] > CF_TAIL_RANK[part]))
         return;
     if (s->engine == ENGI_FM6) {                 /* the engine's state of the part, into the tail's slot */
         memcpy(&eng_state[ENG_STATE_NPART].fm6, &eng_state[part].fm6, sizeof eng_state[0].fm6);
@@ -520,7 +517,7 @@ static void cf_tail_take(uint32_t part)
 static void cf_stage_in(uint32_t pat)
 {
     uint32_t part, i;
-    for (part = 0; part < 3u; part++) {
+    for (part = 0; part < CF_SYNTH_PARTS; part++) {
         cf_stage_t *s = &cf_stage[part];
         track_t *t = &trk[part];
         const eng_deep_t *d;
@@ -588,7 +585,7 @@ static int cf_snd_find(uint32_t part, uint32_t e, const char *name)
 static void cf_snd_resync(void)
 {
     uint32_t p;
-    for (p = 0; p < 3u; p++) {
+    for (p = 0; p < CF_SYNTH_PARTS; p++) {
         cf_snd_t *s = &cf_snd[p];
         uint32_t e = s->engine % NENGINES;
         if (s->kind == PK_USER && up_used(s->slot))
@@ -640,7 +637,7 @@ static int cf_snd_save(uint32_t part, int as_new, const char *name)
     cf_snd[part].fk = (uint8_t)cb_bound(k);
     up_name(k, cf_snd[part].name);
     cf_snd_resync();
-    cf_snd_gen[part % 3u]++;                     /* (its edits are in the saved sound now) */
+    cf_snd_gen[part]++;                     /* (its edits are in the saved sound now) */
     return 0;
 }
 
@@ -660,13 +657,13 @@ static uint32_t cf_snd_save_index(uint32_t part, int as_new)
  * a flash error */
 static int cf_snd_delete(uint32_t part)
 {
-    uint32_t k = cf_snd[part].slot, pos[3], n, q;
-    uint8_t other[3];
+    uint32_t k = cf_snd[part].slot, pos[CF_SYNTH_PARTS], n, q;
+    uint8_t other[CF_SYNTH_PARTS];
     if (cr_safe)
         return -3;
-    if (part > 2u || cf_snd[part].kind != PK_USER || !up_used(k))
+    if (part >= CF_SYNTH_PARTS || cf_snd[part].kind != PK_USER || !up_used(k))
         return -1;
-    for (q = 0; q < 3u; q++) {                       /* (the other parts that play the same user sound: chord, bass,
+    for (q = 0; q < CF_SYNTH_PARTS; q++) {                       /* (the other parts that play the same user sound: chord, bass,
                                                   * the LAYER) */
         pos[q] = cf_snd_pos(q);
         other[q] = (uint8_t)(q != part && cf_snd[q].kind == PK_USER && cf_snd[q].slot == k);
@@ -674,7 +671,7 @@ static int cf_snd_delete(uint32_t part)
     if (up_put(k, 0))
         return 2;
     trk[part].user = 0;
-    for (q = 0; q < 3u; q++)
+    for (q = 0; q < CF_SYNTH_PARTS; q++)
         if (q == part || other[q]) {
             trk[q].user = 0;
             n = cf_snd_count(q);                     /* (the lists again: up_gen moved) */
@@ -687,5 +684,5 @@ static int cf_snd_delete(uint32_t part)
 static int cf_snd_delete_restores(uint32_t part)
 {
     uint32_t f = cf_snd[part].kind == PK_USER ? cb_bound(cf_snd[part].slot) : PF_NONE;
-    return f != PF_NONE && cf_fac_part(cf_snd[part].engine, f) == (int)(part == CF_PART_LAYER ? CF_PART_CHORD : part);
+    return f != PF_NONE && cf_fac_part(cf_snd[part].engine, f) == (int)(CF_PART_IS_LAYER(part) ? CF_PART_CHORD : part);
 }

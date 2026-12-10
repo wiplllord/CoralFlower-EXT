@@ -21,15 +21,24 @@ enum {
 };
 #if CF_EVENT_DIAG
 #define CFD_SECONDS 10u
-#define CFD_RECORDS 239u
+#ifdef CF_NPART
+#define CFD_PARTS CF_NPART
+#else
+#define CFD_PARTS 4u
+#endif
+#define CFD_MAIN_CAP 44u
+#define CFD_AUDIO_PREFIX (1u + CFD_PARTS)
+#define CFD_AUDIO_CAP (CFD_AUDIO_PREFIX + 11u * CFD_SECONDS)
+#define CFD_USB_BASE (CFD_MAIN_CAP + CFD_AUDIO_CAP)
+#define CFD_RECORDS (CFD_USB_BASE + 80u)
 #define CFD_COUNT_SLOTS 24u        /* kinds 1..22; audio RING and USB FLASH_WINDOW have separate writers */
 #define CFD_SUMMARY_LANE 3u
 typedef struct { uint32_t ticks, tag, a, b; } cf_diag_event_t;
 typedef struct {
     uint32_t peak_at, wall, lag, nested;
-    uint16_t part_us[4];
-    uint32_t part_voices[4];
-    uint16_t count[CFD_COUNT_SLOTS], shed[4][4], kills, steals;
+    uint16_t part_us[CFD_PARTS];
+    uint32_t part_voices[CFD_PARTS];
+    uint16_t count[CFD_COUNT_SLOTS], shed[CFD_PARTS][4], kills, steals;
 } cf_diag_second_t;
 static struct {
     volatile uint32_t active, generation, t0, ms;
@@ -43,9 +52,9 @@ static struct {
     volatile cf_diag_second_t second[CFD_SECONDS];
     volatile cf_diag_event_t events[CFD_RECORDS];
 } cf_diag;
-static uint32_t cf_diag_capacity(uint32_t lane) { return lane == CFD_MAIN ? 44u : lane == CFD_AUDIO ? 115u : 80u; }
-static uint32_t cf_diag_base(uint32_t lane) { return lane == CFD_MAIN ? 0u : lane == CFD_AUDIO ? 44u : 159u; }
-static uint32_t cf_diag_prefix(uint32_t lane) { return lane == CFD_MAIN ? 4u : lane == CFD_AUDIO ? 5u : 40u; }
+static uint32_t cf_diag_capacity(uint32_t lane) { return lane == CFD_MAIN ? CFD_MAIN_CAP : lane == CFD_AUDIO ? CFD_AUDIO_CAP : 80u; }
+static uint32_t cf_diag_base(uint32_t lane) { return lane == CFD_MAIN ? 0u : lane == CFD_AUDIO ? CFD_MAIN_CAP : CFD_USB_BASE; }
+static uint32_t cf_diag_prefix(uint32_t lane) { return lane == CFD_MAIN ? 4u : lane == CFD_AUDIO ? CFD_AUDIO_PREFIX : 40u; }
 static uint32_t cf_diag_per_second(uint32_t lane) { return lane == CFD_AUDIO ? 11u : 4u; }
 static uint32_t cf_diag_summary_count(void);
 static int cf_diag_read_event(uint32_t lane, uint32_t index, cf_diag_event_t *out);

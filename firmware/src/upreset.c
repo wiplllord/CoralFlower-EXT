@@ -400,6 +400,7 @@ static int up_store(uint32_t k, const char *name)
     up_set_name(&r, k, name);
     for (i = 0; i < P_COUNT; i++)
         up_set_value(&r, i, motion_base_value(TSEL, i));
+#if !defined(CF_UNIT) || FELUCCA_SEQ
     up_pat_from(&r, TSEL->step);
     if (drum_track(TSEL)) {                             /* a DRUM track that strikes a lane: its grid */
         uint32_t any = 0;
@@ -413,6 +414,7 @@ static int up_store(uint32_t k, const char *name)
             }
         }
     }
+#endif
     return up_put(k, &r);
 }
 

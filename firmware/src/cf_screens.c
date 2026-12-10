@@ -262,7 +262,7 @@ static void draw_sel(void)
 /* ENV: the envelope's shape, drawn over the plant */
 static void draw_env(void)
 {
-    static const char *const TGT[4] = {"Chord + bass", "Chord", "Bass", "Layer"};
+    static const char *const TGT[CF_SYNTH_PARTS + 1] = {"Chord + bass", "Chord", "Bass", "Layer 1", "Layer 2"};
     int a = cf_env_get(env_part(), 0), d = cf_env_get(env_part(), 1), sl = cf_env_get(env_part(), 2);
     int r = cf_env_get(env_part(), 3), x0 = 16, yb = Y_VIEW + H_VIEW - 14, yt = Y_VIEW + 50;
     int xa = x0 + 8 + a * 44 / 99, xd = xa + 8 + d * 44 / 99, xs = xd + 40, xr = xs + 8 + r * 50 / 99;
@@ -270,8 +270,8 @@ static void draw_env(void)
     flora_render(&flo, &fl_cv);
     draw_plant(Y_VIEW);
     fb_veil(0, Y_VIEW, FB_W, H_VIEW, FL_BG);   /* (the plant faint: the picture leads) */
-    draw_head(TGT[cu.env_tgt % 4u]);
-    draw_pager((int)(cu.env_tgt % 4u), 4, 1, 0);
+    draw_head(TGT[cu.env_tgt % NELEM(TGT)]);
+    draw_pager((int)(cu.env_tgt % NELEM(TGT)), NELEM(TGT), 1, 0);
     fb_hline(x0, yb, 210, FL_BG3);
     fb_line(x0, yb, xa, yt, C_ACC(1));
     fb_line(xa, yt, xd, ys, C_ACC(1));
@@ -339,14 +339,14 @@ static void draw_edit(void)
 
 static void draw_generic(void)
 {
-    static const char *const PG_GLO[GLO_NPAGE] = {"Display", "MIDI", "OTG & BLE", "Channels", "Play", "Reset"};
+    static const char *const PG_GLO[GLO_NPAGE] = {"Display", "MIDI", "OTG & BLE", "Channels", "Channels 2", "Play", "Reset"};
     flora_render(&flo, &fl_cv);
     draw_plant(Y_VIEW);
     fb_veil(0, Y_VIEW, FB_W, H_VIEW, FL_BG);   /* (the plant faint: the picture leads) */
     switch (cu.scr) {
     case SCR_GLO: {
         static const char *const H[2] = {"SELECT", "page"};
-        static void (*const V[GLO_NPAGE])(int) = {view_display, view_midi, view_usb, view_midi, view_play, view_reset}; /* (MIDI and
+        static void (*const V[GLO_NPAGE])(int) = {view_display, view_midi, view_usb, view_midi, view_midi, view_play, view_reset}; /* (MIDI and
                                                                                                * Channels: one picture) */
         uint32_t p = cu.page[SCR_GLO] % GLO_NPAGE;
         draw_head(PG_GLO[p]);
@@ -391,23 +391,29 @@ static void draw_generic(void)
     case SCR_ARP: {                              /* the mode; Pattern and Feel; the pattern pictured */
         static const char *const PG[2] = {"Pattern", "Feel"};
         static const char *const H[2] = {"SELECT", "page"};
-        draw_head(CF_ARP_NAME[cs.arp.mode % CF_ARP_NMODES]);
+        draw_head(CF_ARP_NAME[sq_arp_settings()->mode % CF_ARP_NMODES]);
         draw_pager(cu.page[SCR_ARP] & 1, 2, 1, PG[cu.page[SCR_ARP] & 1]);
-        fb_text_r(&CF_FONT_UI, 234, HEAD_LINE, cu.arp_on ? (cf_grid_shown() ? "on the beat" : "on") : "off",
-                  cu.arp_on ? C_ACC(1) : FL_INK3, 1);
+        int on = sq_keys_arp();
+        fb_text_r(&CF_FONT_UI, 234, HEAD_LINE, on ? (cf_grid_shown() ? "on the beat" : "on") : "off",
+                  on ? C_ACC(1) : FL_INK3, 1);
         draw_view(view_arp);
-        draw_hints(H, 1);
+        if (sq_arp_edit) {
+            static const char *const BACK[] = {"SELECT", "page", "ARP", "back"};
+            draw_hints(BACK, 2);
+        } else {
+            draw_hints(H, 1);
+        }
         break;
     }
     case SCR_SAVE: {                             /* the name being given, its letter under edit; Chord / Bass / Layer */
-        static const char *const PG[3] = {"Chord", "Bass", "Layer"};
+        static const char *const PG[CF_SAVE_NPG] = {"Chord", "Bass", "Layer 1", "Layer 2"};
         static const char *const H[4] = {"SELECT", "part", "SAVE", "hold"};
         uint32_t part = cf_save_part();
         char pre[13];
         draw_head(cu.save_name[0] ? cu.save_name : " ");
         str_cpy(pre, cu.save_name, (uint32_t)cu.save_cur + 1u);
         fb_rect(6 + fb_text_w(&CF_FONT_UI, pre, 2), HEAD_Y + 25, 13, 2, C_ACC(0));   /* (under the letter K3 sets) */
-        draw_pager((int)part, 3, 1, PG[part]);
+        draw_pager((int)part, CF_SAVE_NPG, 1, PG[part]);
         if (cu.edited[part])
             fb_text_r(&CF_FONT_UI, 234, HEAD_LINE, "edited", C_ACC(1), 1);
         draw_view(view_save);
@@ -425,7 +431,8 @@ static void draw_pop_sound(uint32_t part)
     uint32_t n = cf_snd_count(part), pos = cf_snd_pos(part);
     char a[4], b[4], t[12];
     draw_panel(x, y, w, h);
-    fb_text(&CF_FONT_UI, x + 8, y + 5, part == 2u ? "LAYER SOUND" : part ? "BASS SOUND" : "CHORD SOUND", C_ACC(0), 1);
+    fb_text(&CF_FONT_UI, x + 8, y + 5, part == CF_PART_LAYER2 ? "LAYER 2 SOUND" : part == CF_PART_LAYER1 ? "LAYER 1 SOUND" :
+            part == CF_PART_BASS ? "BASS SOUND" : "CHORD SOUND", C_ACC(0), 1);
     snd_num(pos, a);
     snd_num(n ? n - 1u : 0u, b);
     str_cpy(t, a, sizeof t);
@@ -471,7 +478,8 @@ static void draw_popup(void)
     switch (cu.pop) {
     case POP_SOUND_CHORD: draw_pop_sound(CF_PART_CHORD); break;
     case POP_SOUND_BASS: draw_pop_sound(CF_PART_BASS); break;
-    case POP_SOUND_LAYER: draw_pop_sound(CF_PART_LAYER); break;
+    case POP_SOUND_LAYER1: draw_pop_sound(CF_PART_LAYER1); break;
+    case POP_SOUND_LAYER2: draw_pop_sound(CF_PART_LAYER2); break;
     case POP_ALGO: draw_pop_algo(); break;
     case POP_OCTAVE: {
         char b[12];
@@ -508,7 +516,11 @@ static void draw_popup(void)
 static int cf_intro_draw(uint32_t dt);
 static void cf_ui_draw(void)
 {
-    char top[24];
+    const char *title = SCR_NAME[cu.scr];
+    if (cu.scr == SCR_SQED)
+        title = SQ_TRK_NAME[squ.trk];
+    else if (cu.scr == SCR_ARP && sq_arp_edit)
+        title = squ.trk == SQ_LAYER2 ? "LAYER 2 ARP" : "LAYER 1 ARP";
     CFU_MARK(CFU_DRAW);
     fb_unclip();
     if (cf_intro_draw(cu.frame_dt)) {
@@ -542,11 +554,8 @@ static void cf_ui_draw(void)
             }
             draw_top_sound(CF_PART_CHORD, x);    /* (after the chips: the name fits before them) */
         }
-        (void)top;
     } else {
-        draw_topbar(cu.scr == SCR_SQED ? (squ.trk == SQ_DRUMS ? "DRUMS" : squ.trk == SQ_BASS ? "BASS" :
-                                          squ.trk == SQ_LAYER ? "LAYER" : "CHORDS") :
-                    SCR_NAME[cu.scr], 0);
+        draw_topbar(title, 0);
         if (cu.scr == SCR_EDIT)                  /* the sound edited, after SOUND */
             fb_text(&CF_FONT_UI, 4 + fb_text_w(&CF_FONT_UI, SCR_NAME[cu.scr], 1) + 7, Y_TOP + 1,
                     cf_snd[cu.edit_part].name, FL_INK3, 1);
@@ -572,16 +581,14 @@ static void cf_ui_draw(void)
     draw_popup();
     fb_unclip();
     if (cu.scr == SCR_SQED) {                    /* the open track and its sound (PRESETS turns it) */
-        const char *tn = squ.trk == SQ_DRUMS ? "DRUMS" : squ.trk == SQ_BASS ? "BASS" : squ.trk == SQ_LAYER ? "LAYER" :
-                         "CHORDS";
-        const char *sn = squ.trk == SQ_DRUMS ? sq_kit_name(sq_cur()) : cf_snd[squ.trk == SQ_LAYER ? CF_PART_LAYER :
-                         squ.trk == SQ_BASS ? CF_PART_BASS : CF_PART_CHORD].name;
+        const char *tn = SQ_TRK_NAME[squ.trk];
+        const char *sn = squ.trk == SQ_DRUMS ? sq_kit_name(sq_cur()) : cf_snd[SQ_PART[squ.trk]].name;
         int x = 4 + fb_text_w(&CF_FONT_UI, tn, 1) + 7;
         fb_text(&CF_FONT_UI, x, Y_TOP + 1, sn, FL_INK3, 1);
         if (!dm_plaque_top())                    /* (a rhythm plays, a take: the plaque instead, cf_dmv.c) */
             draw_top_hints(x + fb_text_w(&CF_FONT_UI, sn, 1));
     } else if (cu.scr != SCR_HOME && !dm_plaque_top())   /* (the plaque in the PLAY hint's place: cf_dmv.c) */
-        draw_top_hints(4 + fb_text_w(&CF_FONT_UI, SCR_NAME[cu.scr], 1) +
+        draw_top_hints(4 + fb_text_w(&CF_FONT_UI, title, 1) +
                        (cu.scr == SCR_EDIT ? 7 + fb_text_w(&CF_FONT_UI, cf_snd[cu.edit_part].name, 1) : 0));
     if (cu.upd_left) {                           /* the update gesture: a countdown over everything */
         char b[2];

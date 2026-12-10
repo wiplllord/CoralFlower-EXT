@@ -10,7 +10,10 @@
 #include "cf_diag.h"
 
 /* ------------------------------------------------------------ sizes --- */
+#ifndef NVOICE
 #define NVOICE 16                /* voice slots per part (FM6 plays Dexed's 16; Melodee's voice model) */
+#endif
+#define NMONO_KEYS 16u
 #define TRK_XPN 16u                 /* note-ons kept through an engine switch's fade (voice.c trk_note_on): a pattern's
                                   * sound coming in at a bar line takes a held chord and the pattern's first chord at
                                   * once (CoralFlower 0.5; 4 lost notes of a 5-note chord) */
@@ -22,7 +25,9 @@
 #define CR_CPU1 0                /* ChoralRoot's bass part on the second core (cr_cpu1.h, docs/DUALCORE.md): choralroot.c
                                   * and the emulator set 1; felucca.c, tests/hostsim.c and tests/regress.c build without */
 #endif
+#ifndef NPART
 #define NPART 4                  /* synth parts: tracks 1..4 */
+#endif
 #define NTRK NPART               /* tracks (the formats and the protocol count these): every track is a part */
 #ifndef CF_NTAIL
 #define CF_NTAIL 0u              /* tracks after the parts that only sound (CoralFlower 0.5: one, the tail, cf_sound.c:
@@ -439,8 +444,10 @@ typedef struct track {
     uint32_t arp_idx;
     uint8_t arp_note;            /* sounding arp note, 0 = none */
     uint32_t arp_off;            /* q8 sample time of its note-off */
-    /* sequencer */
+    /* CoralFlower stores steps in its shared pattern bank (cf_seqd.c). */
+#if !defined(CF_UNIT) || FELUCCA_SEQ
     step_t step[NSTEP];
+#endif
     uint32_t seq_pos;            /* q8 samples into the current step */
     uint16_t seq_idx;
     uint8_t seq_notes[4 + NLANE];   /* sounding seq notes (the step's notes, then its hits) */
@@ -458,7 +465,7 @@ typedef struct track {
     uint8_t rh_last;             /* the last of them; rh_bak: what it held (an early release puts it back) */
     step_t rh_bak;
     /* mono */
-    uint8_t mono_stack[NVOICE];  /* keys held, in press order (as many as Dexed keeps voices for) */
+    uint8_t mono_stack[NMONO_KEYS];  /* keys held, in press order (as many as Dexed keeps voices for) */
     uint8_t nmono;
     uint8_t mono_note;           /* note the MONO / LEGATO / UNISON voice(s) play, 0 = none */
     uint8_t rr;                  /* POLY ROTATE: next voice to try */

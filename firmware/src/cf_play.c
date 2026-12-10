@@ -63,12 +63,14 @@ typedef struct {
                                  * start and stop with it */
     uint8_t cpart;              /* the part the keys' chords play: 0, or 2 while the sequencer's LAYER is open (its
                                  * own sound; the bass is silent then) */
-    uint8_t ch_layer, ch_drums; /* the sequencer's LAYER (part 2) and DRUMS (part 3) out on MIDI, 0..15 */
+    uint8_t ch_layer, ch_layer2, ch_drums; /* the sequencer's LAYER (part 2) and DRUMS (part 3) out on MIDI, 0..15 */
     uint8_t bass_only;          /* the keys play the bass alone (the sequencer's BASS in the frame: its row, its track,
                                  * its take), HOME's bass switch or not; no chord */
     uint8_t notes_in;           /* GLO > MIDI > NOTES IN (CF_NI_*): notes in play the parts directly
                                  * (Direct), else they go to the UI as the FM-1's keys or as roots (cf_out.c cf_xq) */
     uint8_t in_ch;              /* .. the channel those two take notes from: 0 every one, 1..16 (GLO > MIDI > IN CH) */
+    cf_arp_t layer_arp[CF_NLAYERS];
+    uint8_t layer_arp_own;
 } cf_play_cfg_t;
 
 /* the beat grid the arpeggiator locks to while the metronome's clock runs (cf_out.c cfm_tick writes it): on, where it
@@ -105,7 +107,7 @@ static struct {
 static uint32_t cfp_glide_g(void)
 {
     int32_t g = trk[0].p[P_GLIDE];
-    return cfp_cp == 2u || g <= 0 ? 0u : g > 127 ? 127u : (uint32_t)g;
+    return CF_PART_IS_LAYER(cfp_cp) || g <= 0 ? 0u : g > 127 ? 127u : (uint32_t)g;
 }
 static uint32_t cfp_ticks(void)                      /* Glide in control blocks (CTL samples) */
 {
@@ -121,8 +123,14 @@ static uint32_t cfp_glide_ms(void)
  * LAYER's notes first went out on the bass's channel) */
 static uint32_t cfp_ch(uint32_t part)
 {
-    return part == 0u ? cfp_cfg.ch_chord : part == 1u ? cfp_cfg.ch_bass : part == 2u ? cfp_cfg.ch_layer :
-           part == 3u ? cfp_cfg.ch_drums : 0xFFu;
+    switch (part) {
+    case CF_PART_CHORD: return cfp_cfg.ch_chord;
+    case CF_PART_BASS: return cfp_cfg.ch_bass;
+    case CF_PART_LAYER1: return cfp_cfg.ch_layer;
+    case CF_PART_LAYER2: return cfp_cfg.ch_layer2;
+    case CF_PART_DRUMS: return cfp_cfg.ch_drums;
+    default: return 0xFFu;
+    }
 }
 static void cfp_midi_now(uint32_t st, uint32_t ch, uint32_t d1, uint32_t d2)
 {
@@ -541,7 +549,7 @@ static void cfp_config(void)                         /* CFE_CONFIG: the UI's set
             cfp_off(1, cfp.bass[i]);
         cfp.n = cfp.nb = 0;
         cfp.slast = 0;                               /* (another part: no slide from the old one's note) */
-        cfp_cp = (uint8_t)(cfp_cfg.cpart == 2u ? 2u : 0u);
+        cfp_cp = (uint8_t)(CF_PART_IS_LAYER(cfp_cfg.cpart) ? cfp_cfg.cpart : CF_PART_CHORD);
         cfp_bo = cfp_cfg.bass_only;
     }
     cfc.keep = cfp_cfg.retrig == CF_RT_WAIT;
@@ -570,10 +578,8 @@ static void cfp_panic(void)
     for (i = 0; i < cfp.nb; i++)
         cfp_off(1, cfp.bass[i]);
     cfp.n = cfp.nb = 0;
-    trk_all_off(&trk[0]);
-    trk_all_off(&trk[1]);
-    trk_all_off(&trk[2]);
-    trk_all_off(&trk[3]);
+    for (i = 0; i < CF_NPART; i++)
+        trk_all_off(&trk[i]);
 }
 
 static void cfp_init(void)

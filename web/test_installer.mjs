@@ -21,6 +21,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
 import { Package, logicalImage, productOf, crc16, STOCK_V15_SIZE } from "./fm1pkg.js";
@@ -30,14 +31,16 @@ import { bkU32, bkR32, bkPack, bkUnpack, bkCrc, CR_BACKUP_IDS, CF_BACKUP_IDS, CF
 let failed = 0;
 const ok = (cond, what) => { console.log(`${what.padEnd(100)} ${cond ? "ok" : "FAIL"}`); if (!cond) failed++; };
 const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const PYTHON = process.env.PYTHON || "python3";
 const ROOT = join(HERE, "..");
+const readText = (file) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 const count = (s, sub) => s.split(sub).length - 1;
-const html = readFileSync(join(HERE, "index.html"), "utf8");
-const css = readFileSync(join(HERE, "site.css"), "utf8");
-const fwd = readFileSync(join(HERE, "install/index.html"), "utf8");
-const emu = readFileSync(join(ROOT, "tools/emu/web/index.html"), "utf8");
-const ota = readFileSync(join(HERE, "fm1ota.js"), "utf8");
+const html = readText(join(HERE, "index.html"));
+const css = readText(join(HERE, "site.css"));
+const fwd = readText(join(HERE, "install/index.html"));
+const emu = readText(join(ROOT, "tools/emu/web/index.html"));
+const ota = readText(join(HERE, "fm1ota.js"));
 const sha256 = async (b) => Buffer.from(await crypto.subtle.digest("SHA-256", b)).toString("hex");
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(cond, ms = 4000) {         // real time: the page's own waits run at a tenth (fastTimeout)
@@ -72,7 +75,7 @@ const GUARD_CASES = [                            // ChoralRoot's tests/install_t
     "classifyFirmware: FM-1_930 without INFO -> allow, \"CoralFlower (an early build without backup support)\"");
   ok(refusalText("Sloop").includes("then install CoralFlower.") && refusalText("Sloop").includes("https://github.com/Quixotic7/MvaveFM1Unbricker") &&
      !/ChoralRoot/.test(refusalText("Sloop")), "refusalText: names CoralFlower, links the recovery tools");
-  const py = spawnSync("python3", ["-c", [
+  const py = spawnSync(PYTHON, ["-c", [
     "import json, sys", `sys.path.insert(0, ${JSON.stringify(join(ROOT, "tools"))})`, "import fm1_install as I",
     "cases = json.loads(sys.argv[1])",
     "print(json.dumps([list(I.classify_firmware(i, v)) for i, v in cases] + [[I.family(f) for f in ('CoralFlower 0.1', 'ChoralRoot 0.2', 'FELUCCA v1.0', 'x')]]))",
@@ -100,7 +103,7 @@ const imports = [...modSrc.matchAll(/^import \{([^}]*)\} from "([^"]+)";$/gm)].m
 ok(imports.map((i) => i.from).join() === "./fm1pkg.js,./fm1ota.js,./fm1backup.js" && count(modSrc, "import ") === 3,
   "page: imports ./fm1pkg.js, ./fm1ota.js, ./fm1backup.js (the same folder, relative)");
 const missingExports = imports.flatMap(({ names, from }) => {
-  const src = readFileSync(join(HERE, from), "utf8");
+  const src = readText(join(HERE, from));
   return names.filter((n) => !new RegExp(`^export (?:async )?(?:function|const|class|let) ${n}\\b`, "m").test(src)).map((n) => `${from}:${n}`);
 });
 ok(!missingExports.length, `page: every imported name is exported by its module${missingExports.length ? " (missing " + missingExports + ")" : ""}`);
@@ -238,7 +241,7 @@ const good = makePkg(), good2 = makePkg({ seed: 5 });
 
 /* ---------------------------------------------- (e) the page, run against a DOM stub --- */
 const stripModule = (src) => src.replace(/^export\s+/gm, "").replace(/^import .*?;\n/gm, "");
-const lib = ["fm1pkg.js", "fm1ota.js", "fm1backup.js"].map((f) => stripModule(readFileSync(join(HERE, f), "utf8"))).join("\n");
+const lib = ["fm1pkg.js", "fm1ota.js", "fm1backup.js"].map((f) => stripModule(readText(join(HERE, f)))).join("\n");
 const code = lib + "\n" + stripModule(modSrc);
 let compiled = false;
 try { new vm.Script(code, { filename: "installer.js" }); compiled = true; } catch (e) { console.log(String(e)); }
@@ -812,7 +815,7 @@ async function readyPage(dev, opts = {}) {
     try {
       writeFileSync(join(dir, "app.bin"), fillB(0x9000, 21));
       writeFileSync(join(dir, "ota.bin"), concat(fillB(0x900, 22), ascii("FELUCCA-LOADER-1"), fillB(0x200, 23)));
-      const r = spawnSync("python3", [join(ROOT, "tools/fm1pkg_make.py"), join(dir, "app.bin"), join(dir, "ota.bin"), join(dir, "cf.fwsc"), "--product", "FM-1_930", "--sdk", sdk], { encoding: "utf8" });
+      const r = spawnSync(PYTHON, [join(ROOT, "tools/fm1pkg_make.py"), join(dir, "app.bin"), join(dir, "ota.bin"), join(dir, "cf.fwsc"), "--product", "FM-1_930", "--sdk", sdk], { encoding: "utf8" });
       if (r.status !== 0) console.log(`tools/fm1pkg_make.py package: skipped (${(r.stderr || (r.error && r.error.message) || "").trim().split("\n").pop()})`);
       else {
         const real = new Uint8Array(readFileSync(join(dir, "cf.fwsc")));

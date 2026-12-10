@@ -354,7 +354,7 @@ void emu_fw_dump(void)
         }
         printf("\n");
     }
-    for (i = 0; i < 3u; i++) {                   /* (the chords, the bass, CoralFlower's LAYER) */
+    for (i = 0; i < NPART; i++) {
         uint32_t n = 0, k;
         for (k = 0; k < NVOICE; k++)
             n += trk[i].v[k].active;

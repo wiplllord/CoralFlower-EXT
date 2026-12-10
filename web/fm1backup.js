@@ -24,7 +24,7 @@ export const CR_BACKUP_IDS = [1, 6, 7, 8, 9, 10, 11, 12, 13, ...CR_CZ_BANK_IDS, 
                                          // the VA patches, 10 11: the FM6 patches, 12 13: the CZ-1 tones, 14..21: the
                                          // CZ-1 banks, 22: the FM TONE patches, 40..49: loops)
 export const CF_SEQ_IDS = [50, 51, 52, 53, 54, 55, 68];
-export const CF_EDIT_IDS = [56, 57, 58];          // the chord, bass and LAYER sounds' unsaved edits (0.4.2)
+export const CF_EDIT_IDS = [56, 57, 58, 69];      // unsaved sound edits for the four melodic parts
 export const CF_PSND_ID = 59;                     // the patterns' own sounds (0.5)
 export const CF_TWK_IDS = [60, 61, 62, 63, 64, 65, 66, 67];   // the tweaked pattern sounds (0.5)
 export const CF_BACKUP_IDS = [6, 7, 8, 9, 10, 11, 30, 31, ...CF_SEQ_IDS, ...CF_EDIT_IDS, CF_PSND_ID, ...CF_TWK_IDS];   // CoralFlower's (firmware/src/cf_backup.c)

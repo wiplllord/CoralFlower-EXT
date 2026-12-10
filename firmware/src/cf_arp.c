@@ -47,25 +47,31 @@ typedef struct {
 /* the keys' arpeggiator, and the sequencer's CHORDS and LAYER tracks' (ARP in a track's editor: the owner,
  * 2026-10-19, "ARP у дорожки"; the same settings, the ARP page's). The functions below work on cfa, the one cfa_at
  * points to: the keys' but while the sequencer runs one of its own (cf_seqp.c sqp_arp_*), then back at once */
-static cfa_t cfa_k = {.part = 0xFF}, cfa_sq[2] = {{.part = 0}, {.part = 2}};
+static uint32_t cfa_seq_slot(uint32_t part) { return CF_PART_IS_LAYER(part) ? part - CF_PART_LAYER1 + 1u : 0u; }
+static cfa_t cfa_k = {.part = 0xFF}, cfa_sq[1 + CF_NLAYERS] = {{.part = CF_PART_CHORD}, {.part = CF_PART_LAYER1}, {.part = CF_PART_LAYER2}};
 static cfa_t *cfa_at = &cfa_k;
 #define cfa (*cfa_at)
 static void sqp_off(uint32_t part, uint32_t note);   /* (cf_seqp.c: a note of the sequencer's let go, unless the keys
                                                      * sound it) */
 static uint32_t cfa_part(void) { return cfa.part == 0xFFu ? cfp_cp : cfa.part; }
+static const cf_arp_t *cfa_params(void)
+{
+    uint32_t l = cfa_part() - CF_PART_LAYER1;
+    return l < CF_NLAYERS && ((cfp_cfg.layer_arp_own >> l) & 1u) ? &cfp_cfg.layer_arp[l] : &cfp_cfg.arp;
+}
 
 static uint32_t cf_tempo(void);                 /* cf_out.c: external tempo also sets note gate lengths */
 enum { CFA_CLOCK_NORMAL, CFA_CLOCK_FREE, CFA_CLOCK_WAIT, CFA_CLOCK_EXTERNAL };
 static uint32_t cf_live_arp_clock(void);          /* cf_out.c: only the keys may run locally while DAW is stopped */
 static uint32_t cfa_clock(void) { return cfa_at == &cfa_k ? cf_live_arp_clock() : CFA_CLOCK_NORMAL; }
 static uint32_t cfa_bpm(void) { return cf_tempo(); }
-static uint32_t cfa_oct(void) { return cfp_cfg.arp.oct >= 1u && cfp_cfg.arp.oct <= 4u ? cfp_cfg.arp.oct : 1u; }
+static uint32_t cfa_oct(void) { return cfa_params()->oct >= 1u && cfa_params()->oct <= 4u ? cfa_params()->oct : 1u; }
 
 /* the step about to come, in samples x BPM x 2400: the RATE's length, a pair's first stretched by SWING */
 static uint64_t cfa_step_len(uint32_t idx)
 {
-    uint32_t u = CF_ARP_UNITS[cfp_cfg.arp.rate < CF_ARP_NRATES ? cfp_cfg.arp.rate : 4u];
-    uint32_t sw = cfp_cfg.arp.swing >= 50u && cfp_cfg.arp.swing <= 75u ? cfp_cfg.arp.swing : 50u;
+    uint32_t u = CF_ARP_UNITS[cfa_params()->rate < CF_ARP_NRATES ? cfa_params()->rate : 4u];
+    uint32_t sw = cfa_params()->swing >= 50u && cfa_params()->swing <= 75u ? cfa_params()->swing : 50u;
     uint32_t share = (idx & 1u) ? 2u * (100u - sw) : 2u * sw;   /* of 200 */
     return (uint64_t)FS * 60u * u * share;
 }
@@ -75,11 +81,11 @@ static uint64_t cfa_step_len(uint32_t idx)
 static int cfa_pick(uint32_t i)
 {
     uint32_t n = cfa.n, oc = cfa_oct(), len = n * oc, k, j;
-    const uint8_t *src = cfp_cfg.arp.mode == CF_ARP_ORDER ? cfa.order : cfa.note;
+    const uint8_t *src = cfa_params()->mode == CF_ARP_ORDER ? cfa.order : cfa.note;
     int nt;
     if (!n)
         return -1;
-    switch (cfp_cfg.arp.mode) {
+    switch (cfa_params()->mode) {
     case CF_ARP_DOWN: k = len - 1u - i % len; break;
     case CF_ARP_INC: k = i % (2u * len); k = k < len ? k : 2u * len - 1u - k; break;
     case CF_ARP_EXC:
@@ -147,10 +153,10 @@ static void cfa_play(uint32_t note)
     CFD_EVENT(CFD_AUDIO, CFD_ARP_NOTE, cfa_part() << 8 | note, cfa.steps, cf_now_ms);
 }
 /* the grid's step places: pairs of 2 RATE units, the second SWING late (s: where it falls in the pair) */
-static uint32_t cfa_pair(void) { return 2u * CF_ARP_UNITS[cfp_cfg.arp.rate < CF_ARP_NRATES ? cfp_cfg.arp.rate : 4u]; }
+static uint32_t cfa_pair(void) { return 2u * CF_ARP_UNITS[cfa_params()->rate < CF_ARP_NRATES ? cfa_params()->rate : 4u]; }
 static uint32_t cfa_second(void)
 {
-    uint32_t sw = cfp_cfg.arp.swing >= 50u && cfp_cfg.arp.swing <= 75u ? cfp_cfg.arp.swing : 50u;
+    uint32_t sw = cfa_params()->swing >= 50u && cfa_params()->swing <= 75u ? cfa_params()->swing : 50u;
     return (cfa_pair() * sw + 50u) / 100u;
 }
 static uint32_t cfa_next_place(uint32_t g)           /* the first step place after g */
@@ -183,7 +189,7 @@ static uint32_t cfa_div64(uint64_t n, uint32_t d)
 static void cfa_step_n(uint64_t len)
 {
     int nt = cfa_pick(cfa.idx);
-    uint32_t g = cfp_cfg.arp.gate >= 20u && cfp_cfg.arp.gate <= 100u ? cfp_cfg.arp.gate : 70u;
+    uint32_t g = cfa_params()->gate >= 20u && cfa_params()->gate <= 100u ? cfa_params()->gate : 70u;
     cfa_note_off();
     cfa.idx++;
     if (nt < 0)
@@ -237,7 +243,7 @@ static void cfa_strum_start(void)
         for (i = 0; i < cfa.n && k < CF_ARP_MAX; i++)
             if (cfa.note[i] + 12u * o <= 127u)
                 cfa.snote[k++] = (uint8_t)(cfa.note[i] + 12u * o);
-    if (cfp_cfg.arp.mode == CF_ARP_STRUM_DOWN)
+    if (cfa_params()->mode == CF_ARP_STRUM_DOWN)
         for (i = 0; i < k / 2u; i++) {
             uint8_t t = cfa.snote[i];
             cfa.snote[i] = cfa.snote[k - 1u - i];
@@ -256,7 +262,7 @@ static int cfa_chord(const cf_chord_out_t *o, int m)
     if (!cfa.on)
         return 0;
     if (!m) {
-        if (cfp_cfg.arp.latch && cfa.n) {            /* LATCH: the chord goes on */
+        if (cfa_params()->latch && cfa.n) {            /* LATCH: the chord goes on */
             cfa.latched = 1;
             return 1;
         }
@@ -291,13 +297,35 @@ static int cfa_chord(const cf_chord_out_t *o, int m)
             cfa.order[j + 1] = v;
         }
     }
-    if (CF_ARP_STRUMMING(cfp_cfg.arp.mode)) {
+    if (CF_ARP_STRUMMING(cfa_params()->mode)) {
         cfa_strum_start();                           /* every new chord strummed afresh */
     } else if (fresh) {                              /* from silence: its first note now (locked: then on the beat) */
         cfa_start_clocked();
     }
-    cfa.mode = cfp_cfg.arp.mode;
+    cfa.mode = cfa_params()->mode;
     return 1;
+}
+
+/* A live parameter edit may switch a running arpeggio between clocked mode and strum. */
+static void cfa_mode_sync(void)
+{
+    if (CF_ARP_STRUMMING(cfa_params()->mode) != CF_ARP_STRUMMING(cfa.mode)) {
+        uint8_t n = cfa.n, latched = cfa.latched;
+        cfa_note_off();
+        cfa_strum_off();
+        cfa.n = n;
+        cfa.latched = latched;
+        cfa.mode = cfa_params()->mode;
+        if (cfa.n && CF_ARP_STRUMMING(cfa.mode))
+            cfa_strum_start();
+        else if (cfa.n) {
+            if (cfa_clock() == CFA_CLOCK_NORMAL) {   /* preserve the established internal/track mode-change behavior */
+                cfa.idx = 0;
+                cfa.acc = 0;
+                cfa_step();
+            } else cfa_start_clocked();
+        }
+    }
 }
 
 /* every audio block: the clocked steps and their gates, the strum's next notes */
@@ -306,8 +334,9 @@ static void cfa_tick(uint32_t n)
     uint32_t clock;
     if (!cfa.on || !cfa.n)
         return;
-    if (CF_ARP_STRUMMING(cfp_cfg.arp.mode)) {
-        uint32_t gap = cfp_cfg.arp.strum_ms >= 5u ? cfp_cfg.arp.strum_ms : 40u;
+    cfa_mode_sync();
+    if (CF_ARP_STRUMMING(cfa_params()->mode)) {
+        uint32_t gap = cfa_params()->strum_ms >= 5u ? cfa_params()->strum_ms : 40u;
         while (cfa.si < cfa.sn && (int32_t)(cf_now_ms - cfa.sdue) >= 0) {
             cfa.son[cfa.si] = 1;
             cfa_play(cfa.snote[cfa.si]);
@@ -384,23 +413,7 @@ static void cfa_config(int keys_down)
     }
     if (!cfa.on)
         return;
-    if (CF_ARP_STRUMMING(cfp_cfg.arp.mode) != CF_ARP_STRUMMING(cfa.mode)) {
-        uint8_t n = cfa.n, latched = cfa.latched;
-        cfa_note_off();
-        cfa_strum_off();
-        cfa.n = n;
-        cfa.latched = latched;
-        cfa.mode = cfp_cfg.arp.mode;
-        if (cfa.n && CF_ARP_STRUMMING(cfa.mode))
-            cfa_strum_start();
-        else if (cfa.n) {
-            if (cfa_clock() == CFA_CLOCK_NORMAL) {   /* preserve the established internal/track mode-change behavior */
-                cfa.idx = 0;
-                cfa.acc = 0;
-                cfa_step();
-            } else cfa_start_clocked();
-        }
-    }
-    if (!cfp_cfg.arp.latch && cfa.latched && !keys_down)
+    cfa_mode_sync();
+    if (!cfa_params()->latch && cfa.latched && !keys_down)
         cfa_stop();
 }

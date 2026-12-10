@@ -85,7 +85,7 @@ int CF_USB_HOST_TEST_MAIN(int argc, char **argv)
         /* The sequencer owns this sounding pitch too, plus independent layer/drums. */
         sqp.on = 1; sqp.n = 1; sqp.note[0] = 60;
         trk_note_on(&trk[2], 72, 100);
-        track_t layer = trk[2], drums = trk[3];
+        track_t layer = trk[2], drums = trk[CF_PART_DRUMS];
         assert(held_voice(0, 60) && held_voice(0, 67));
         /* A queued USB key-down is stale; queued TRS must still be delivered. */
         assert(midi_enqueue(9 | (0x90u | ch) << 8 | 62u << 16 | 100u << 24, 1));
@@ -95,7 +95,7 @@ int CF_USB_HOST_TEST_MAIN(int argc, char **argv)
         assert(cr_mnote[0][67] && cr_mnote[0][69]);
         assert(!cr_mchan(0)->pedal && !cr_mchan(0)->bend);
         assert(held_voice(0, 60) && held_voice(0, 67) && sqp.on);
-        assert(!memcmp(&layer, &trk[2], sizeof layer) && !memcmp(&drums, &trk[3], sizeof drums));
+        assert(!memcmp(&layer, &trk[2], sizeof layer) && !memcmp(&drums, &trk[CF_PART_DRUMS], sizeof drums));
         sqp.on = 0; sqp.n = 0;
         input(0x90u | ch, 64, 100, 1); disconnect();
         assert(!cr_mnote[0][64] && !held_voice(0, 64));

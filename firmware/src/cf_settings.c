@@ -36,8 +36,8 @@ typedef struct {
     cf_set_t s;
 } cf_rec_t;
 _Static_assert(sizeof(cf_rec_t) <= ST_LOG_MAX, "settings: a record fits one log entry");
-_Static_assert(sizeof(cf_set_t) == 188u, "settings: 0.4.1 takes a record of this size (a new field fits the padding, "
-               "or a downgrade loses the settings)");
+_Static_assert(__builtin_offsetof(cf_set_t, snd_layer2) == 188u && sizeof(cf_set_t) == 208u,
+               "LAYER 2 settings follow the legacy settings");
 _Static_assert(__builtin_offsetof(cf_set_t, notes_in) == 172u && __builtin_offsetof(cf_set_t, mark) == 174u &&
                __builtin_offsetof(cf_set_t, in_ch) == 175u,
                "settings: NOTES IN, the ARP's byte, 0.5's mark and IN CH sit where 0.4.x keeps the looper's four");
@@ -85,6 +85,12 @@ static uint32_t cfs_fnv(const void *p, uint32_t n)
     return h;
 }
 
+static int cfs_arp_valid(const cf_arp_t *a)
+{
+    return a->mode < CF_ARP_NMODES && a->oct >= 1u && a->oct <= 4u && a->rate < CF_ARP_NRATES &&
+           a->gate >= 20u && a->gate <= 100u && a->swing >= 50u && a->swing <= 75u && a->latch <= 1u &&
+           a->strum_ms >= 5u && a->strum_ms <= 250u;
+}
 /* a stored value out of range (a record from a build with other limits): the default instead */
 static void cfs_sanitize(cf_set_t *s)
 {
@@ -131,6 +137,8 @@ static void cfs_sanitize(cf_set_t *s)
     if (s->ch_chord > 15u) s->ch_chord = d.ch_chord;
     if (s->ch_bass > 15u) s->ch_bass = d.ch_bass;
     if (s->ch_layer > 15u) s->ch_layer = d.ch_layer;
+    if (s->ch_layer2 > 15u) s->ch_layer2 = d.ch_layer2;
+    if (s->level_layer2 > 127u) s->level_layer2 = d.level_layer2;
     if (s->ch_drums > 15u) s->ch_drums = d.ch_drums;
     if (s->click >= CF_NCLICKS) s->click = d.click;
     if (s->backdrop >= FL_NBD) s->backdrop = d.backdrop;
@@ -145,10 +153,12 @@ static void cfs_sanitize(cf_set_t *s)
     s->boot_sound = s->boot_sound != 0;
     if (!(s->resume & CF_RESUME_ON))
         s->resume = 0;
-    if (s->arp.mode >= CF_ARP_NMODES || s->arp.oct < 1u || s->arp.oct > 4u || s->arp.rate >= CF_ARP_NRATES ||
-        s->arp.gate < 20u || s->arp.gate > 100u || s->arp.swing < 50u || s->arp.swing > 75u || s->arp.latch > 1u ||
-        s->arp.strum_ms < 5u || s->arp.strum_ms > 250u)
+    if (!cfs_arp_valid(&s->arp))
         s->arp = d.arp;
+    s->layer_arp_own &= (1u << CF_NLAYERS) - 1u;
+    for (i = 0; i < CF_NLAYERS; i++)
+        if (!cfs_arp_valid(&s->layer_arp[i]))
+            s->layer_arp_own &= (uint8_t)~(1u << i);
     if (s->mark != CF_SET_MARK05) {               /* (an older build's record: these two bytes were its looper's BARS
                                                    * and MODE, set in 0.3.1 or never) */
         s->notes_in = d.notes_in;
@@ -203,6 +213,9 @@ static int cf_settings_load(void)
         for (k = 0; k < 3u && st_tidy((uint32_t)OBJ_CFEDIT0 + (uint32_t)n) > 0; k++)
             fm1_wdt_feed();
     }
+    st_check_blank(OBJ_CFEDIT_LAYER2);
+    for (k = 0; k < 3u && st_tidy(OBJ_CFEDIT_LAYER2) > 0; k++)
+        fm1_wdt_feed();
     n = st_load(CF_SET_OBJ, &cf_rec, sizeof cf_rec);
     /* an older build's record may be shorter (fields are only ever added at the end of cf_set_t): what it has is
      * taken, the rest stays at the defaults */
@@ -274,11 +287,14 @@ typedef struct {
 typedef struct {
     uint32_t magic;
     uint8_t npat, ntrk, rsv[2];
-    cf_sref_t r[SQ_NPAT][3];                      /* the tracks: 0 CHORDS (part 0), 1 BASS (part 1), 2 LAYER (part 2) */
+    cf_sref_t r[SQ_NPAT][CF_SYNTH_PARTS];
     uint32_t check;
 } cfps_rec_t;
-#define CFPS_OLD_SIZE (12u + SQ_OLD_NPAT * 3u * sizeof(cf_sref_t))
-_Static_assert(sizeof(cfps_rec_t) == 252u, "ten-pattern sound-reference budget");
+#define CFPS_LEGACY_PARTS 3u
+#define CFPS_SIZE(npat, ntrk) (12u + (npat) * (ntrk) * sizeof(cf_sref_t))
+#define CFPS_OLD_SIZE CFPS_SIZE(SQ_OLD_NPAT, CFPS_LEGACY_PARTS)
+#define CFPS_V8_SIZE CFPS_SIZE(SQ_NPAT, CFPS_LEGACY_PARTS)
+_Static_assert(sizeof(cfps_rec_t) == CFPS_SIZE(SQ_NPAT, CF_SYNTH_PARTS), "pattern sound-reference layout");
 _Static_assert(sizeof(cfps_rec_t) <= ST_LMAX(OBJ_CFPSND), "pattern sounds: the record fits one log entry");
 static cfps_rec_t cfps;                             /* (RAM: what the patterns have) */
 static uint32_t cfps_saved, cfps_seen, cfps_changed_ms, cfps_retry_ms;
@@ -304,7 +320,7 @@ static void cfps_ref_of(cf_sref_t *r, const cf_snd_t *m)   /* m 0: HOME */
     r->nck = cfps_nck(m->name);
     r->pos = m->pos;
 }
-static void cfps_set(uint32_t pat, uint32_t t3, const cf_snd_t *m) { cfps_ref_of(&cfps.r[pat % SQ_NPAT][t3 % 3u], m); }
+static void cfps_set(uint32_t pat, uint32_t part, const cf_snd_t *m) { cfps_ref_of(&cfps.r[pat % SQ_NPAT][part], m); }
 /* a pattern's track's own sound as a place in its engine's pool: 1, or 0 (HOME's, or its sound gone) */
 static int cfps_ref_where(const cf_sref_t *r, uint32_t *e, uint32_t *pos)   /* a kept sound's place now: 1 */
 {
@@ -329,20 +345,20 @@ static int cfps_ref_where(const cf_sref_t *r, uint32_t *e, uint32_t *pos)   /* a
     *pos = 0;                                     /* (INIT: the pool's first place) */
     return 1;
 }
-static int cfps_where(uint32_t pat, uint32_t t3, uint32_t *e, uint32_t *pos)
+static int cfps_where(uint32_t pat, uint32_t part, uint32_t *e, uint32_t *pos)
 {
-    return cfps_ref_where(&cfps.r[pat % SQ_NPAT][t3 % 3u], e, pos);
+    return cfps_ref_where(&cfps.r[pat % SQ_NPAT][part], e, pos);
 }
 static uint32_t cfps_check(void)
 {
     cfps.magic = CFPS_MAGIC;
     cfps.npat = SQ_NPAT;
-    cfps.ntrk = 3;
+    cfps.ntrk = CF_SYNTH_PARTS;
     return cfs_fnv(&cfps, (uint32_t)__builtin_offsetof(cfps_rec_t, check));
 }
 static int cfps_valid(const cfps_rec_t *r)
 {
-    return r->magic == CFPS_MAGIC && r->npat == SQ_NPAT && r->ntrk == 3u &&
+    return r->magic == CFPS_MAGIC && r->npat == SQ_NPAT && r->ntrk == CF_SYNTH_PARTS &&
            r->check == cfs_fnv(r, (uint32_t)__builtin_offsetof(cfps_rec_t, check));
 }
 /* CFR1 kept its header and references; the checksum follows npat references.
@@ -352,7 +368,9 @@ static int cfps_record_valid(const cfps_rec_t *r, uint32_t len)
     uint32_t check;
     if (len == sizeof *r)
         return cfps_valid(r);
-    if (len != CFPS_OLD_SIZE || r->magic != CFPS_MAGIC || r->npat != SQ_OLD_NPAT || r->ntrk != 3u)
+    if ((len != CFPS_OLD_SIZE && len != CFPS_V8_SIZE) || r->magic != CFPS_MAGIC ||
+        (r->npat != SQ_OLD_NPAT && r->npat != SQ_NPAT) || r->ntrk != CFPS_LEGACY_PARTS ||
+        len != CFPS_SIZE(r->npat, r->ntrk))
         return 0;
     memcpy(&check, (const uint8_t *)r + len - sizeof check, sizeof check);
     return check == cfs_fnv(r, len - sizeof check);
@@ -376,7 +394,10 @@ static void cfps_load(void)
             /* Defaults already cleared I/J; do not copy the old checksum
              * into pattern I's first reference. Save only after a real edit;
              * idle tidy must not roll the old log into the new stride either. */
-            memcpy(cfps.r, r.r, SQ_OLD_NPAT * sizeof cfps.r[0]);
+            const uint8_t *refs = (const uint8_t *)&r + __builtin_offsetof(cfps_rec_t, r);
+            uint32_t row = CFPS_LEGACY_PARTS * sizeof(cf_sref_t);
+            for (uint32_t i = 0; i < r.npat; i++)
+                memcpy(cfps.r[i], refs + i * row, row);
             cfps.check = cfps_saved = cfps_seen = cfps_check();
             cfps_tidy = 1;
         }
@@ -439,7 +460,7 @@ static void cf_message(const char *s);           /* (cf_ui.c) */
 static uint32_t sq_cur_pat(void);                /* (cf_sequi.c) */
 #define CFK_MAGIC 0x314B4643u                     /* "CFK1" */
 #define CFK_NSLOT 8u                              /* tweaked pattern sounds kept at once */
-#define CFK_NST (3u + CFK_NSLOT)                  /* the stores: 0..2 HOME's sound on part 0..2, then the slots */
+#define CFK_NST (CF_SYNTH_PARTS + CFK_NSLOT)                  /* the stores: 0..2 HOME's sound on part 0..2, then the slots */
 typedef struct {
     uint32_t magic;
     uint8_t part, edited, engine, kind, fk, slot, np, blen;   /* np: P_COUNT; blen: the engine's blob_size */
@@ -451,8 +472,11 @@ typedef struct {
 } cfk_rec_t;
 _Static_assert(sizeof(cfk_rec_t) <= ST_LMAX(OBJ_CFEDIT0) && sizeof(cfk_rec_t) <= ST_LMAX(OBJ_CFTWK0),
                "tweaks: a record fits one log entry");
-#define CFK_OBJ(part) ((uint32_t)OBJ_CFEDIT0 + (part))
-static uint32_t cfk_obj(uint32_t st) { return st < 3u ? (uint32_t)OBJ_CFEDIT0 + st : (uint32_t)OBJ_CFTWK0 + st - 3u; }
+#define CFK_OBJ(part) ((part) == CF_PART_LAYER2 ? OBJ_CFEDIT_LAYER2 : (uint32_t)OBJ_CFEDIT0 + (part))
+static uint32_t cfk_obj(uint32_t st)
+{
+    return st < CF_SYNTH_PARTS ? CFK_OBJ(st) : (uint32_t)OBJ_CFTWK0 + st - CF_SYNTH_PARTS;
+}
 
 static cfk_rec_t cfk_rec;                         /* (one, built and checked in turn) */
 static struct {                                   /* each store's record, as far as finding it goes */
@@ -460,10 +484,10 @@ static struct {                                   /* each store's record, as far
     char name[13];
     uint32_t saved;                               /* the check of what flash holds */
 } cfk_st[CFK_NST];
-static uint8_t cfk_on[3], cfk_gen[3];             /* the live part tweaked since its load (cf_ui.c cf_edited), on load cfk_gen */
-static uint8_t cfk_own[3];                        /* .. whose its sound is: 0 HOME's, the pattern + 1 */
-static uint8_t cfk_full[3];                       /* .. a ninth pattern sound tweaked: told once */
-static uint32_t cfk_seen[3], cfk_changed_ms[3], cfk_retry_ms;
+static uint8_t cfk_on[CF_SYNTH_PARTS], cfk_gen[CF_SYNTH_PARTS];             /* the live part tweaked since its load (cf_ui.c cf_edited), on load cfk_gen */
+static uint8_t cfk_own[CF_SYNTH_PARTS];                        /* .. whose its sound is: 0 HOME's, the pattern + 1 */
+static uint8_t cfk_full[CF_SYNTH_PARTS];                       /* .. a ninth pattern sound tweaked: told once */
+static uint32_t cfk_seen[CF_SYNTH_PARTS], cfk_changed_ms[CF_SYNTH_PARTS], cfk_retry_ms;
 
 static int cfk_edited(uint32_t part) { return cfk_on[part] && cfk_gen[part] == cf_snd_gen[part]; }
 static const eng_deep_t *cfk_deep(const track_t *t)   /* the engine's patch blob (FM6, VA), 0 none */
@@ -555,7 +579,7 @@ static int cfk_find(uint32_t pat1, uint32_t part)   /* the store of an owner's t
     uint32_t st;
     if (!pat1)
         return (int)part;
-    for (st = 3u; st < CFK_NST; st++)
+    for (st = CF_SYNTH_PARTS; st < CFK_NST; st++)
         if (cfk_st[st].edited && cfk_st[st].pat1 == pat1 && cfk_st[st].part == part)
             return (int)st;
     return -1;
@@ -638,13 +662,13 @@ static void cfk_load(void)
     memset(cfk_st, 0, sizeof cfk_st);
     for (st = 0; st < CFK_NST; st++) {
         int n;
-        cfk_st[st].part = (uint8_t)(st < 3u ? st : 0u);
+        cfk_st[st].part = (uint8_t)(st < CF_SYNTH_PARTS ? st : 0u);
         if (cr_safe)
             continue;
         st_check_blank(cfk_obj(st));
         n = st_load(cfk_obj(st), &cfk_rec, sizeof cfk_rec);
-        if (n == (int)sizeof cfk_rec && cfk_valid(&cfk_rec, cfk_rec.part) && (st < 3u ? cfk_rec.part == st &&
-            !cfk_rec.pat1 : cfk_rec.pat1 != 0u && cfk_rec.pat1 <= SQ_NPAT && cfk_rec.part < 3u)) {
+        if (n == (int)sizeof cfk_rec && cfk_valid(&cfk_rec, cfk_rec.part) && (st < CF_SYNTH_PARTS ? cfk_rec.part == st &&
+            !cfk_rec.pat1 : cfk_rec.pat1 != 0u && cfk_rec.pat1 <= SQ_NPAT && cfk_rec.part < CF_SYNTH_PARTS)) {
             cfk_head(st, &cfk_rec);
             cfk_st[st].saved = cfk_rec.check;
         } else {
@@ -662,7 +686,7 @@ static int cfk_store_for(uint32_t part)
     cf_snd_t m;
     if (f >= 0)
         return f;
-    for (st = 3u; st < CFK_NST; st++) {
+    for (st = CF_SYNTH_PARTS; st < CFK_NST; st++) {
         uint32_t pp = cfk_st[st].pat1;
         if (!cfk_st[st].edited)
             break;
@@ -698,7 +722,7 @@ static void cfk_poll(uint32_t now, int silent)
     if (cfk_retry_ms && (int32_t)(now - cfk_retry_ms) < 0)
         return;
     cfk_retry_ms = 0;
-    for (part = 0; part < 3u; part++) {
+    for (part = 0; part < CF_SYNTH_PARTS; part++) {
         int s;
         cfk_build(part, &cfk_rec);
         if (cfk_rec.check != cfk_seen[part]) {
@@ -724,9 +748,10 @@ static void cfk_poll(uint32_t now, int silent)
             cfk_retry_ms = now + 1000u;           /* flash error */
         return;
     }
+    quiet = silent;
+    for (part = 0; part < CF_SYNTH_PARTS; part++)
+        quiet &= now - cfk_changed_ms[part] >= CF_SET_QUIET_MS;
     for (st = 0; st < CFK_NST; st++) {
-        quiet = silent && now - cfk_changed_ms[0] >= CF_SET_QUIET_MS && now - cfk_changed_ms[1] >= CF_SET_QUIET_MS &&
-                now - cfk_changed_ms[2] >= CF_SET_QUIET_MS;
         if (cfk_st[st].drop) {                    /* ("not tweaked") */
             memset(&cfk_rec, 0, sizeof cfk_rec);
             cfk_rec.magic = CFK_MAGIC;
@@ -752,7 +777,7 @@ static void cfk_flush(void)
 {
     uint32_t part, st;
     st_async_drain();
-    for (part = 0; part < 3u; part++) {
+    for (part = 0; part < CF_SYNTH_PARTS; part++) {
         int s;
         cfk_build(part, &cfk_rec);
         if (cfk_rec.edited && (s = cfk_store_for(part)) >= 0 && cfk_rec.check != cfk_st[s].saved)

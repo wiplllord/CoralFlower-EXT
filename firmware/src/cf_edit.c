@@ -137,11 +137,11 @@ static uint32_t cfe_fm6_blocks(const uint8_t *op, int seg)
 }
 static uint32_t cfe_blocks_ms10(uint32_t n) { return n * (FM6_N * 100u) / 441u; }
 
-static struct { uint8_t key[FP_OP + 1u]; uint32_t t[4]; uint8_t ok; } cfe_tc[3];   /* chord, bass, layer */
+static struct { uint8_t key[FP_OP + 1u]; uint32_t t[4]; uint8_t ok; } cfe_tc[CF_SYNTH_PARTS];   /* chord, bass, layer */
 static uint32_t cfe_fm6_val(uint32_t part, int k)
 {
     const uint8_t *v = fm6_patch[part], *op = cfe_fm6_main(v);
-    if (part > 2u)
+    if (part >= CF_SYNTH_PARTS)
         return 0;
     if (!cfe_tc[part].ok || memcmp(cfe_tc[part].key, op, FP_OP) || cfe_tc[part].key[FP_OP] != v[FP_ALG]) {
         memcpy(cfe_tc[part].key, op, FP_OP);
@@ -329,7 +329,7 @@ static const char *const CFE_VA_KEY[CFE_NSEC] = {"OS1", "OS2", "OS3", "OS4", "FL
  * none: the keys' player plays them polyphonic (cf_sound.c cf_part_voice) and glides them with HOME's GLIDE */
 static uint32_t cfe_npages(uint32_t part, uint32_t sec)
 {
-    uint32_t g = part == CF_PART_LAYER && sec == CFE_NSEC - 1u;
+    uint32_t g = CF_PART_IS_LAYER(part) && sec == CFE_NSEC - 1u;
     if (cfe_fm6(part))
         return (sec < 6u ? 6u : sec == 6u ? 2u : 3u) + g;   /* (GLO: Voice, LFO, LFO 2, the LAYER's Glide) */
     if (cfe_va(part))
@@ -338,7 +338,7 @@ static uint32_t cfe_npages(uint32_t part, uint32_t sec)
 }
 static int cfe_glide_pg(uint32_t part, uint32_t sec, uint32_t pg)
 {
-    return part == CF_PART_LAYER && (cfe_fm6(part) || cfe_va(part)) && sec == CFE_NSEC - 1u &&
+    return CF_PART_IS_LAYER(part) && (cfe_fm6(part) || cfe_va(part)) && sec == CFE_NSEC - 1u &&
            pg + 1u == cfe_npages(part, sec);
 }
 static uint32_t cfe_glide_ms(int g)              /* voice.c glide_set's TIME: 1 + g^2 / 8 control blocks */

@@ -34,8 +34,8 @@ static void cf_clock_play(void)
 
 static void cf_clock_quiet(void)
 {
-    sqp_chord_off(); sqp_bass_off(); sqp_layer_off();
-    sqp_arp_off(SQ_CHORDS); sqp_arp_off(SQ_LAYER);
+    sqp_chord_off(); sqp_bass_off(); sqp_layers_off();
+    sqp_arp_off(SQ_CHORDS);
     sqp_drum_offs();
     cfa_note_off(); cfa_strum_off();
 }

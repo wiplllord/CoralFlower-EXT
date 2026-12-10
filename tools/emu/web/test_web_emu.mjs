@@ -22,7 +22,7 @@ const OUT = path.join(ROOT, "build/emu-web");
 const TMP = process.env.TEST_TMP || path.join(ROOT, "build/emu-web-test");
 const args = new Set(process.argv.slice(2));
 fs.mkdirSync(TMP, { recursive: true });
-await import(path.join(HERE, "keymap.js"));
+await import(new URL("./keymap.js", import.meta.url));
 const { BTN, BTN_ROLE, ENC, ENC_ROLE, noteName } = globalThis.FM1;
 
 let fails = 0;
@@ -217,7 +217,7 @@ const glideOf = (d) => +(/ glide (\d+)\n/.exec(d) || [])[1];
 {
   const d = dumps[3];
   const gated = dumpField(d, /part (\d) gated:([\d ]*)\n/g).filter(([, n]) => n.trim());
-  ok(chordOf(d)[2] === "0" && [0, 1, 2].every((p) => voicesOf(d, p) === 0) && !gated.length,
+  ok(chordOf(d)[2] === "0" && [0, 1, 2, 3, 4].every((p) => voicesOf(d, p) === 0) && !gated.length,
      "every part silent 2 s after the last release (no stuck note)");
 }
 const peakOf = (pcm) => pcm.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
@@ -257,15 +257,44 @@ const settingsOf = (e) => { stdout = ""; e.web_dump(); return /settings: (\w+), 
   ok(from2 === "loaded" && key2 === key && now2 === now, `flash round trip: settings ${from2}, key ${key2} after a reboot from the saved image`);
 }
 
-// the worklet's view: 128-frame quanta while a chord plays (a UI frame lands in some of them)
+// Exercise the five rows through the WASM exports used by the browser controls.
 {
-  ex.web_keys(1 << NOTE.C4);   // (M7 still latched)
+  const seq = await load();
+  seq.web_boot();
+  runScript(seq, "wait 1900\nbtn SEQ\nbtn SEQ", []);
+  for (const [i, note] of ["C4", "E4", "G4", "D4", "F3"].entries()) {
+    if (i) runScript(seq, "turn ALGORITHM 1", []);
+    runScript(seq, "btn EDIT", []);
+    if ([0, 2, 3].includes(i)) runScript(seq, "key C#5 down\nkey C#5 up", []);
+    runScript(seq, `key ${note} down\nkey ${note} up`, []);
+    runScript(seq, i === 4 ? "turn K3 -1" : "turn K3 -3\nturn K1 7", []);
+    runScript(seq, "btn SAVE", []);
+  }
+  const drainAudio = () => {
+    while (seq.web_avail()) seq.web_render(Math.min(1024, seq.web_avail()));
+  };
+  drainAudio();
+  const check = [];
+  const play = runScript(seq, "wav on\nbtn PLAY\nwait 50\nexpect sound\ndump", check);
+  const started = new Set(play.midi.filter((p) => ((p >> 8) & 0xf0) === 0x90 && (p >>> 24)).map((p) => (p >> 8) & 0xf));
+  ok([0, 1, 2, 3, 9].every((ch) => started.has(ch)), "five-track playback sends notes on MIDI channels 1, 2, 3, 4 and 10");
+  ok(check[0][1] && [0, 1, 2, 3, 4].every((part) => voicesOf(check[1][2], part) > 0),
+     "all five parts render audio concurrently in WebAssembly");
+  const muted = runScript(seq, "turn ALGORITHM -1\nturn K4 1\nwait 40", []);
+  const ended = new Set(muted.midi.filter((p) => ((p >> 8) & 0xf0) === 0x80).map((p) => (p >> 8) & 0xf));
+  ok(ended.has(3) && [0, 1, 2].every((ch) => !ended.has(ch)), "muting LAYER 2 releases its MIDI notes only");
+  runScript(seq, "turn K4 -1", []);
+  drainAudio();
+
   const ts = [];
-  for (let q = 0; q < 3 * 44100 / 128; q++) { const t = performance.now(); ex.web_render(128); ts.push(performance.now() - t); }
-  ex.web_keys(0);
+  for (let q = 0; q < 3 * 44100 / 128; q++) {
+    const t = performance.now();
+    seq.web_render(128);
+    ts.push(performance.now() - t);
+  }
   ts.sort((a, b) => a - b);
   const avg = ts.reduce((a, b) => a + b, 0) / ts.length, budget = 128 / 44.1;
-  ok(ts[ts.length - 1] < budget * 4, `render quantum (128 frames, budget ${budget.toFixed(2)} ms): avg ${avg.toFixed(3)} ms, ` +
+  ok(ts[ts.length - 1] < budget * 4, `five-track render (128 frames, budget ${budget.toFixed(2)} ms): avg ${avg.toFixed(3)} ms, ` +
      `99th ${ts[Math.floor(ts.length * 0.99)].toFixed(3)} ms, max ${ts[ts.length - 1].toFixed(3)} ms (node, this machine)`);
 }
 
@@ -294,7 +323,7 @@ if (!args.has("--no-native")) {
     // the dumps: the native one adds its MIDI count, and the boot line comes before the first; the screen tiles sent
     // are left out (cf_headless.sh builds "CoralFlower dev", and the splash draws the version: a tile or two more)
     const tiles = (d) => d.replace(/tiles sent \d+/, "tiles sent -");
-    const nd = text.split(/^(?=fm1_in: )/m).slice(1).map((d) => tiles(d.replace(/^  midi out: .*\n/m, "")));
+    const nd = text.replace(/\r\n/g, "\n").split(/^(?=fm1_in: )/m).slice(1).map((d) => tiles(d.replace(/^  midi out: .*\n/m, "")));
     const same = nd.length === dumps.length && nd.every((d, i) => d === tiles(dumps[i]));
     ok(same, `the ${dumps.length} dumps identical to the native runner's` + (same ? "" : ` (native ${nd.length})`));
   }
@@ -311,7 +340,7 @@ if (!args.has("--no-page")) {
     fs.rmSync(site, { recursive: true, force: true });
     execFileSync("sh", [path.join(ROOT, "tools/make_site.sh"), site], { cwd: ROOT, stdio: "pipe" });
     const port = 18000 + Math.floor(Math.random() * 2000);
-    const srv = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1"], { cwd: site, stdio: "ignore" });
+    const srv = spawn(process.env.PYTHON || "python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1"], { cwd: site, stdio: "ignore" });
     await new Promise((r) => setTimeout(r, 800));
     const flags = ["--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--no-sandbox", "--no-first-run",
       "--no-default-browser-check", `--user-data-dir=${path.join(TMP, "chrome-profile-emu")}`, "--hide-scrollbars",

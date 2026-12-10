@@ -46,13 +46,14 @@ enum { CRB_INFO = 1, CRB_LIST = 65, CRB_GET, CRB_PUT, CRB_RESTART = 72, CRB_USB_
 #define CFB_SET 30u                                  /* CoralFlower's settings record */
 #define CFB_LOOP 31u                                 /* CoralFlower's loop */
 #define CFB_SEQ 50u                                  /* 50..55: the first six sequencer objects */
+#define CFB_EDIT_LAYER2 69u                           /* LAYER 2 HOME sound edits */
 #define CFB_SEQ6 68u                                 /* seventh chunk; existing sound IDs stay unchanged */
 #define CFB_EDIT 56u                                 /* 56..58: the sounds' unsaved edits (OBJ_CFEDIT0..2) */
 #define CFB_PSND 59u                                 /* 59: the patterns' own sounds (OBJ_CFPSND, 0.5) */
 #define CFB_TWK 60u                                  /* 60..67: the tweaked pattern sounds (OBJ_CFTWK0..7, 0.5) */
 static const uint8_t CRB_IDS[] = {6, 7, 8, CRB_VA, CRB_FM6S, CRB_FM6S + 1u, CFB_SET, CFB_LOOP,
                                   CFB_SEQ, CFB_SEQ + 1u, CFB_SEQ + 2u, CFB_SEQ + 3u, CFB_SEQ + 4u, CFB_SEQ + 5u, CFB_SEQ6,
-                                  CFB_EDIT, CFB_EDIT + 1u, CFB_EDIT + 2u, CFB_PSND,
+                                  CFB_EDIT, CFB_EDIT + 1u, CFB_EDIT + 2u, CFB_EDIT_LAYER2, CFB_PSND,
                                   CFB_TWK, CFB_TWK + 1u, CFB_TWK + 2u, CFB_TWK + 3u, CFB_TWK + 4u, CFB_TWK + 5u,
                                   CFB_TWK + 6u, CFB_TWK + 7u};
 _Static_assert(SQ_NCHUNK == 7u, "backup: one id per sequencer object");
@@ -164,6 +165,8 @@ static uint32_t crb_obj(uint32_t id)                 /* storage.c's object of an
         return (uint32_t)OBJ_CFTWK0 + id - CFB_TWK;
     if (id == CFB_PSND)
         return OBJ_CFPSND;
+    if (id == CFB_EDIT_LAYER2)
+        return OBJ_CFEDIT_LAYER2;
     if (id >= CFB_EDIT && id < CFB_EDIT + 3u)
         return (uint32_t)OBJ_CFEDIT0 + id - CFB_EDIT;
     if (id == CFB_SEQ6)
@@ -280,20 +283,18 @@ static int crb_size_ok(uint32_t id, uint32_t len)   /* a begin's size for this i
         return len >= __builtin_offsetof(cf_rec_t, s) && len <= sizeof(cf_rec_t);
     if (id == CFB_LOOP)
         return !len || (len >= __builtin_offsetof(cfl_data_t, ev) && len <= sizeof(cfl_data_t));
-    if (id >= CFB_EDIT && id < CFB_EDIT + 3u)
+    if ((id >= CFB_EDIT && id < CFB_EDIT + CFPS_LEGACY_PARTS) || id == CFB_EDIT_LAYER2)
         return !len || len == sizeof(cfk_rec_t);
     if (id == CFB_PSND)
-        return !len || len == sizeof(cfps_rec_t) || len == CFPS_OLD_SIZE;
+        return !len || len == sizeof(cfps_rec_t) || len == CFPS_OLD_SIZE || len == CFPS_V8_SIZE;
     if (id >= CFB_TWK && id < CFB_TWK + CFK_NSLOT)
         return !len || len == sizeof(cfk_rec_t);
     if (id == CFB_SEQ6)
-        return !len || len == sq_chunk_len(6u);
+        return !len || len == sq_chunk_len(6u) || len == SQ_STORE6_SIZE - 6u * SQ_CHUNK;
     if (id >= CFB_SEQ && id < CFB_SEQ + 6u) {
         uint32_t k = id - CFB_SEQ;
-        uint32_t old6 = __builtin_offsetof(sq_store_t, pat) + SQ_OLD_NPAT * sizeof(sq_pat_t);
-        uint32_t old5 = __builtin_offsetof(sq_store_t, pat) + SQ_OLD_NPAT * SQ_PAT5;
         return !len || len == sq_chunk_len(k) ||
-               (k == 5u && (len == old6 - k * SQ_CHUNK || len == old5 - k * SQ_CHUNK));
+               (k == 5u && (len == SQ_STORE6_OLD_SIZE - k * SQ_CHUNK || len == SQ_STORE5_SIZE - k * SQ_CHUNK));
     }
     return 0;
 }
@@ -338,7 +339,7 @@ static uint32_t crb_commit(void)
     }
     if (id >= CFB_TWK && id < CFB_TWK + CFK_NSLOT) {   /* a tweaked pattern sound: read in at the restart */
         const cfk_rec_t *r = (const cfk_rec_t *)raw;
-        if (len && !(cfk_valid(r, r->part) && r->part < 3u && (!r->edited || (r->pat1 && r->pat1 <= SQ_NPAT))))
+        if (len && !(cfk_valid(r, r->part) && r->part < CF_SYNTH_PARTS && (!r->edited || (r->pat1 && r->pat1 <= SQ_NPAT))))
             return 2;
         if (st_save(crb_obj(id), raw, len))
             return 4;
@@ -355,9 +356,9 @@ static uint32_t crb_commit(void)
         cf_message("Patterns restored: restart");
         return 0;
     }
-    if (id >= CFB_EDIT && id < CFB_EDIT + 3u) {       /* a part's unsaved edits: put back at the restart, if made on
-                                                      * the sound the part then has (cf_settings.c cfk_load) */
-        if (len && !cfk_valid((const cfk_rec_t *)raw, id - CFB_EDIT))
+    if ((id >= CFB_EDIT && id < CFB_EDIT + CFPS_LEGACY_PARTS) || id == CFB_EDIT_LAYER2) {
+        uint32_t part = id == CFB_EDIT_LAYER2 ? CF_PART_LAYER2 : id - CFB_EDIT;
+        if (len && !cfk_valid((const cfk_rec_t *)raw, part))
             return 2;
         if (st_save(crb_obj(id), raw, len))
             return 4;
@@ -370,12 +371,8 @@ static uint32_t crb_commit(void)
          * record at restart, including its length and FNV checksum. */
         uint32_t head[2];                            /* magic, size (read as bytes: the store outgrows cfb_raw) */
         memcpy(head, raw, sizeof head);
-        uint32_t old6 = __builtin_offsetof(sq_store_t, pat) + SQ_OLD_NPAT * sizeof(sq_pat_t);
-        uint32_t old5 = __builtin_offsetof(sq_store_t, pat) + SQ_OLD_NPAT * SQ_PAT5;
         if (len && id == CFB_SEQ &&
-            (!((head[0] == SQ_MAGIC && (head[1] == sizeof sq_st || head[1] == old6)) ||
-               (head[0] == SQ_MAGIC5 && head[1] == old5)) ||
-             raw[__builtin_offsetof(sq_store_t, song.n)] > SQ_SONG))
+            (!sq_store_layout(head[0], head[1]) || raw[__builtin_offsetof(sq_store_t, song.n)] > SQ_SONG))
             return 2;
         if (st_save(crb_obj(id), raw, len))
             return 4;
@@ -472,9 +469,18 @@ static uint32_t crb_put(const uint8_t *a, uint32_t n)
 
 /* 85 AUDIO STATS (read-only, every build): the audio's time and voices, for tools/cf_audio_stats.py, which names the
  * values in this order. Only the window's longest half restarts with each read */
+static uint32_t crb_part_voices(uint32_t part)
+{
+    uint32_t n = 0;
+    for (uint32_t j = 0; j < NVOICE; j++)
+        n += trk[part].v[j].active && trk[part].v[j].stage != 4u;
+    return trk_nvoice(&trk[part]) | n << 8;
+}
 static void crb_audio_stats(void)
 {
-    uint32_t v[52], k = 0, i;
+    /* Retain the original AUDIO STATS order, including the tail. Append LAYER 2. */
+    static const uint8_t parts[] = {CF_PART_CHORD, CF_PART_BASS, CF_PART_LAYER1, CF_PART_DRUMS, NTRK};
+    uint32_t v[57], k = 0, i;
     v[k++] = fm1_ms;
     v[k++] = felucca_dbg.halves;
     v[k++] = felucca_dbg.late;
@@ -489,33 +495,34 @@ static void crb_audio_stats(void)
     v[k++] = cr_dbg.c1_jobs;
     v[k++] = vl_all;
     v[k++] = vl_wait;
-    for (i = 0; i < 5u; i++)
-        v[k++] = i < NSND ? vl_us[i] : 0u;
-    for (i = 0; i < 5u; i++)
-        v[k++] = i < NSND ? vl_cost[i] : 0u;
-    for (i = 0; i < NPART; i++) {
-        uint32_t j, n = 0;
-        for (j = 0; j < NVOICE; j++)
-            n += trk[i].v[j].active && trk[i].v[j].stage != 4u;
-        v[k++] = trk_nvoice(&trk[i]) | n << 8;          /* the cap, and the voices sounding now */
-    }
+    for (i = 0; i < NELEM(parts); i++)
+        v[k++] = vl_us[parts[i]];
+    for (i = 0; i < NELEM(parts); i++)
+        v[k++] = vl_cost[parts[i]];
+    for (i = 0; i < NELEM(parts) - 1u; i++)
+        v[k++] = crb_part_voices(parts[i]);
     for (i = 0; i < CRP_N; i++)                         /* each stage's longest half since the last read, us (cr_cpu1.h:
                                                          * tick, core 0's parts, core 1's job, fx, master, wait) */
         v[k++] = cr_dbg.win_max[i] / CR_PROF_PER_US;
     cr_dbg.win_reset = 1;
     v[k++] = audio_tight_c1;                            /* (core 1's halves over 70 %: voice_tight_c1) */
-    for (i = 0; i < NPART && k < NELEM(v); i++) {       /* each part's longest half of note-ons since the last read, us */
-        v[k++] = vl_non_max[i];
-        vl_non_max[i] = 0;
+    for (i = 0; i < NELEM(parts) - 1u; i++) {
+        v[k++] = vl_non_max[parts[i]];
+        vl_non_max[parts[i]] = 0;
     }
-    for (i = 0; i < VLS_N && k < NELEM(v); i++) {       /* the step's burst by segment (voice.c VLS_) */
+    for (i = 0; i <= VLS_MOUT; i++) {
         v[k++] = vl_seg_max[i];
         vl_seg_max[i] = 0;
     }
-    while (k < NELEM(v))
-        v[k++] = 0;
-    crb_b(1); crb_b(NELEM(v));
-    for (i = 0; i < NELEM(v); i++) crb_u32(v[i]);
+    v[k++] = vl_us[CF_PART_LAYER2];
+    v[k++] = vl_cost[CF_PART_LAYER2];
+    v[k++] = crb_part_voices(CF_PART_LAYER2);
+    v[k++] = vl_non_max[CF_PART_LAYER2];
+    vl_non_max[CF_PART_LAYER2] = 0;
+    v[k++] = vl_seg_max[VLS_F4];
+    vl_seg_max[VLS_F4] = 0;
+    crb_b(1); crb_b(k);
+    for (i = 0; i < k; i++) crb_u32(v[i]);
 }
 
 #if FELUCCA_UAC

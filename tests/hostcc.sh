@@ -28,7 +28,8 @@ key=$( { "$1" --version 2>&1; pwd; for a in "$@"; do printf '%s\n' "$a"; done; }
 say() { [ -z "${HOSTCC_VERBOSE:-}" ] || echo "hostcc: $out: $1" >&2; }
 
 if [ -z "${HOSTCC_FORCE:-}" ] && [ -f "$out" ] && [ -f "$stamp" ] && [ "$(sed -n 1p "$stamp")" = "$key" ] &&
-   [ "$(sed -n 2p "$stamp" | cut -c67-)" = "$out" ] && sed 1d "$stamp" | $SUM -c - >/dev/null 2>&1; then
+   [ "$(sed -n 2p "$stamp" | cut -c67-)" = "$out" ] && [ "$(sed -n '$p' "$stamp")" != incomplete ] &&
+   sed 1d "$stamp" | $SUM -c - >/dev/null 2>&1; then
     say "kept"
     exit 0
 fi
@@ -72,12 +73,12 @@ if [ $deps_ok -eq 1 ]; then
             case $a in -*) ;; *) [ -f "$a" ] && [ "$a" != "$out" ] && printf '%s\n' "$a" ;; esac
         done
     } | sort -u > "$tmp.s"
-    {
+    if {
         echo "$key"
-        { $SUM "$out" && tr '\n' '\0' < "$tmp.s" | xargs -0 $SUM; } ||
-            echo "incomplete"                     # (a line sha256sum -c cannot check: compiled again next time)
-    } > "$tmp" 2>/dev/null
-    mv "$tmp" "$stamp"
+        $SUM "$out" && tr '\n' '\0' < "$tmp.s" | xargs -0 $SUM
+    } > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$stamp"
+    fi
 fi
 say "compiled"
 exit 0

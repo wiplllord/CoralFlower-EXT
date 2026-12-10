@@ -35,7 +35,7 @@ static void cf_diag_event(uint32_t lane, uint32_t tag, uint32_t a, uint32_t b)
     if (kind == CFD_SHED && (tag >> 16 & 15u)) {
         uint32_t detail = tag >> 16, p = detail >> 4 & 7u;
         uint32_t cat = detail & (1u << 11) ? 2u : !(a & 0xff00u) ? 0u : (detail & 15u) == 4u ? 3u : 1u;
-        if (p < 4u) {
+        if (p < CFD_PARTS) {
             if (cf_diag.second[second].shed[p][cat] != 65535u) cf_diag.second[second].shed[p][cat]++;
             else cf_diag.saturated[lane] = 1;
         }
@@ -46,9 +46,9 @@ static void cf_diag_event(uint32_t lane, uint32_t tag, uint32_t a, uint32_t b)
         cf_diag.second[second].kills = (uint16_t)(k > 65535u ? 65535u : k);
         cf_diag.second[second].steals = (uint16_t)(s > 65535u ? 65535u : s);
     }
-    base = lane == CFD_MAIN ? 0u : lane == CFD_AUDIO ? 44u : 159u;
+    base = lane == CFD_MAIN ? 0u : lane == CFD_AUDIO ? CFD_MAIN_CAP : CFD_USB_BASE;
     cap = lane == CFD_AUDIO ? 11u : 4u;
-    prefix = lane == CFD_MAIN ? 4u : lane == CFD_AUDIO ? 5u : 40u;
+    prefix = lane == CFD_MAIN ? 4u : lane == CFD_AUDIO ? CFD_AUDIO_PREFIX : 40u;
     if (((lane == CFD_MAIN && (kind == CFD_MODE || kind == CFD_CONTEXT)) ||
          (lane == CFD_AUDIO && (kind == CFD_CONFIG || kind == CFD_PART)) ||
          (lane == CFD_USB && kind == CFD_PCM)) && cf_diag.prefix[lane] < prefix) {
@@ -126,9 +126,9 @@ static uint32_t cf_diag_summary_count(void)
 {
     uint32_t n = 0;
     for (uint32_t s = 0; s < CFD_SECONDS; s++) {
-        n += 3u + (cf_diag.second[s].wall ? 4u : 0u);
+        n += 3u + (cf_diag.second[s].wall ? CFD_PARTS : 0u);
         for (uint32_t k = 0; k < CFD_COUNT_SLOTS; k++) n += cf_diag.second[s].count[k] != 0u;
-        for (uint32_t p = 0; p < 4u; p++) {
+        for (uint32_t p = 0; p < CFD_PARTS; p++) {
             uint32_t any = 0;
             for (uint32_t k = 0; k < 4u; k++) any |= cf_diag.second[s].shed[p][k];
             n += any != 0u;
@@ -152,7 +152,7 @@ static int cf_diag_read_event(uint32_t lane, uint32_t index, cf_diag_event_t *ou
                 return 1;
             }
         }
-        for (uint32_t p = 0; p < 4u; p++) {
+        for (uint32_t p = 0; p < CFD_PARTS; p++) {
             uint32_t a = v->shed[p][0] | (uint32_t)v->shed[p][1] << 16;
             uint32_t b = v->shed[p][2] | (uint32_t)v->shed[p][3] << 16;
             if ((a || b) && !index--) { *out = (cf_diag_event_t){t, CFD_SHED_COUNTS | p << 16, a, b}; return 1; }
@@ -160,7 +160,7 @@ static int cf_diag_read_event(uint32_t lane, uint32_t index, cf_diag_event_t *ou
         if (!index--) { *out = (cf_diag_event_t){t, CFD_VOICE_TOTALS, v->kills, v->steals}; return 1; }
         if (!index--) { *out = (cf_diag_event_t){v->wall ? v->peak_at : t, CFD_PEAK | s << 16, v->wall, v->lag}; return 1; }
         if (!index--) { *out = (cf_diag_event_t){v->wall ? v->peak_at : t, CFD_PEAK_IRQ | s << 16, v->nested, v->wall - v->nested}; return 1; }
-        if (v->wall) for (uint32_t p = 0; p < 4u; p++)
+        if (v->wall) for (uint32_t p = 0; p < CFD_PARTS; p++)
             if (!index--) { *out = (cf_diag_event_t){v->peak_at, CFD_PART_PEAK | (p | s << 8) << 16, v->part_us[p], v->part_voices[p]}; return 1; }
     }
     return 0;

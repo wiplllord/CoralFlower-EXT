@@ -35,15 +35,15 @@ int main(void) {
           "extra unison gives way before a distinct held chord pitch");
     clear_voices();trk[1].p[P_VOICE]=V_POLY;
     root=held(0,0,60,1);fifth=held(0,1,67,2);
-    trk[3].engine=ENGI_DRUM;
+    trk[CF_PART_DRUMS].engine=ENGI_DRUM;
     /* Real drum note-on sets gate=1; unlike a melodic voice it ends itself. */
-    trk_note_on(&trk[3],38,100);
+    trk_note_on(&trk[CF_PART_DRUMS],38,100);
     unsigned drum=NVOICE;
-    for(unsigned i=0;i<NVOICE;i++)if(trk[3].v[i].active){drum=i;break;}
-    CHECK(drum<NVOICE&&trk[3].v[drum].gate&&ENGINES[trk[3].engine]->oneshot,
+    for(unsigned i=0;i<NVOICE;i++)if(trk[CF_PART_DRUMS].v[i].active){drum=i;break;}
+    CHECK(drum<NVOICE&&trk[CF_PART_DRUMS].v[drum].gate&&ENGINES[trk[CF_PART_DRUMS].engine]->oneshot,
           "real one-shot is sounding with its logical gate still high");
     shed_voice();
-    CHECK(drum<NVOICE&&trk[3].v[drum].stage==4&&root->gate&&fifth->gate,
+    CHECK(drum<NVOICE&&trk[CF_PART_DRUMS].v[drum].stage==4&&root->gate&&fifth->gate,
           "one-shot yields before a distinct held chord pitch");
     clear_voices();root=held(0,0,60,1);fifth=held(0,1,67,2);
     voice_t *tail=held(2,0,72,3);tail->gate=0;tail->stage=3;
